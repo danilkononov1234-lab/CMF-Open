@@ -1,0 +1,107 @@
+name: Google Watch Companion
+on:
+  push:
+    branches: [google-watch]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: fmctools/companion
+          ref: e1bbce1292b099b2c7f2dd4dca1ce3857efb4b98
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Patch Companion
+        run: |
+          cat > android/app/src/main/java/tools/fmc/companion/GoogleWatch.kt <<'KOTLIN'
+          package tools.fmc.companion
+          
+          import android.net.Uri
+          import org.jsoup.Jsoup
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import tools.fmc.companion.wire.HttpCall
+          import tools.fmc.companion.wire.httpRecords
+          
+          object GoogleWatch {
+              suspend fun read(c: HttpCall): List<ByteArray> {
+                  val uri = Uri.parse(c.url)
+                  val google = uri.host == "www.google.com" && uri.path == "/search"
+                  val (status, data) = fetch(c.url, max = 768 * 1024, headers = listOf(
+                      "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Mobile Safari/537.36",
+                      "Accept" to "text/html,application/xhtml+xml"
+                  ))
+                  if (status != 200) return httpRecords(status, ByteArray(0))
+                  val doc = Jsoup.parse(String(data, Charsets.UTF_8), c.url)
+                  if (google) {
+                      val titles = mutableListOf<String>()
+                      val links = mutableListOf<String>()
+                      val q = uri.getQueryParameter("q").orEmpty().take(80)
+                      fun result() = JSONArray().put(q).put(JSONArray(titles)).put(JSONArray(links)).toString().toByteArray()
+                      for (heading in doc.select("a h3")) {
+                          val a = heading.closest("a") ?: continue
+                          val raw = a.attr("href")
+                          val href = if (raw.startsWith("/url?")) {
+                              val redirect = Uri.parse("https://www.google.com" + raw)
+                              redirect.getQueryParameter("q") ?: redirect.getQueryParameter("url") ?: ""
+                          } else a.absUrl("href")
+                          val target = Uri.parse(href)
+                          val host = target.host ?: continue
+                          if (target.scheme != "https" || host == "www.google.com" || host == "accounts.google.com" ||
+                              href.toByteArray().size > 250 || href in links) continue
+                          val title = heading.text().trim().take(66)
+                          if (title.isBlank()) continue
+                          titles.add(title)
+                          links.add(href)
+                          if (result().size > 2048) { titles.removeAt(titles.lastIndex); links.removeAt(links.lastIndex); break }
+                          if (titles.size == 6) break
+                      }
+                      if (titles.isEmpty()) return httpRecords(502, ByteArray(0))
+                      return httpRecords(200, result())
+                  }
+                  doc.select("script,style,nav,header,footer,aside,noscript,form").remove()
+                  val main = doc.selectFirst("article,main,[role=main]") ?: doc.body()
+                  val text = main.text().trim()
+                  if (text.isBlank()) return httpRecords(502, ByteArray(0))
+                  var extract = text.take(1400)
+                  fun response() = JSONObject().put("extract", extract).toString().toByteArray()
+                  while (response().size > 2048) extract = extract.dropLast(32)
+                  return httpRecords(200, response())
+              }
+          }
+          KOTLIN
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/main/java/tools/fmc/companion/Services.kt")
+          s=p.read_text()
+          needle="private suspend fun http(pkg: String, c: HttpCall): List<ByteArray> {"
+          assert s.count(needle)==1
+          p.write_text(s.replace(needle,needle+'\n        if (pkg == "watch-search" && c.method == "GET") return GoogleWatch.read(c)'))
+          p=Path("android/app/build.gradle.kts")
+          s=p.read_text().replace('applicationId = "tools.fmc.companion"','applicationId = "tools.fmc.companion.googlewatch"').replace("dependencies {","dependencies {\n    implementation(\"org.jsoup:jsoup:1.18.3\")",1)
+          p.write_text(s)
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          s=p.read_text().replace('android:label="@string/app_name"','android:label="Google Watch Companion"',1)
+          p.write_text(s)
+          PY
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Google-Watch-Companion
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
