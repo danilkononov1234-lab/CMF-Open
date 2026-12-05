@@ -1,0 +1,2 @@
+# CMF AI Bridge (alpha)
+Android companion for AI-Assistant.wp2app; OpenRouter free model. Experimental FMC ABI 1.1+ BLE support. Install APK, enter your API key, enable up to 10 requests per session, choose your own watch, open watch app. No API key committed. Hardware compatibility and background operation have not been verified. The FMC BLE channel is not private; do not send sensitive data. Optional legacy pairing may disconnect Nothing X.
