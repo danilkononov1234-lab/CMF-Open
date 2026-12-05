@@ -230,10 +230,12 @@ jobs:
           PY
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: 'false'
       - name: Build Android APK
         working-directory: android
         run: |
-          sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon
       - name: Upload APK
