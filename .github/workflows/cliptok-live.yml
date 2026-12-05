@@ -228,10 +228,12 @@ jobs:
           p=Path("android/app/build.gradle.kts")
           p.write_text(p.read_text().replace('applicationId = "tools.fmc.companion"','applicationId = "tools.fmc.companion.cliptok"'))
           PY
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Build Android APK
         working-directory: android
         run: |
-          sdkmanager 'platforms;android-36'
+          sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon
       - name: Upload APK
