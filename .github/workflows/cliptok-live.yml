@@ -1,0 +1,242 @@
+name: ClipTok Live Android
+on:
+  push:
+    branches: [cliptok-live]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: fmctools/companion
+          ref: e1bbce1292b099b2c7f2dd4dca1ce3857efb4b98
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Add ClipTok capture and BLE bridge
+        run: |
+          cat > android/app/src/main/java/tools/fmc/companion/ClipCapture.kt <<'KOTLIN'
+          package tools.fmc.companion
+          
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.app.*
+          import android.content.*
+          import android.content.pm.ServiceInfo
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.*
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.*
+          import androidx.activity.ComponentActivity
+          import androidx.activity.result.contract.ActivityResultContracts
+          import kotlin.math.max
+          import kotlin.math.min
+          
+          class ClipCaptureActivity : ComponentActivity() {
+              private val request = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                  val data = result.data
+                  if (result.resultCode == RESULT_OK && data != null) {
+                      startForegroundService(Intent(this, ClipCaptureService::class.java).putExtra("result", data))
+                      Toast.makeText(this, "Open TikTok and choose its app window in Android sharing", Toast.LENGTH_LONG).show()
+                  }
+              }
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,32,32,32) }
+                  root.addView(TextView(this).apply { text = "ClipTok Live (experimental)\n\n1. Open FMC Companion and enable watch app services.\n2. Tap Start, then explicitly select ONLY TikTok in the system app-sharing dialog (Android 14+). Never share the entire screen.\n3. Open ClipTok Live on your watch.\n4. Optional: enable ClipTok swipe control in Accessibility settings.\nCapture is in memory only. Stop sharing via notification."; textSize = 17f })
+                  root.addView(Button(this).apply { text = "Open FMC Companion"; setOnClickListener { startActivity(Intent(this@ClipCaptureActivity, MainActivity::class.java)) } })
+                  root.addView(Button(this).apply { text = "Start TikTok sharing"; setOnClickListener {
+                      if (Build.VERSION.SDK_INT < 34) Toast.makeText(this@ClipCaptureActivity, "Requires Android 14+", Toast.LENGTH_LONG).show()
+                      else request.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForUserChoice()))
+                  } })
+                  root.addView(Button(this).apply { text = "Optional swipe control"; setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
+                  root.addView(Button(this).apply { text = "Stop sharing"; setOnClickListener { stopService(Intent(this@ClipCaptureActivity, ClipCaptureService::class.java)) } })
+                  setContentView(root)
+              }
+          }
+          class ClipCaptureService : Service() {
+              private var projection: MediaProjection? = null
+              private var display: VirtualDisplay? = null
+              private var reader: ImageReader? = null
+              private val handler = Handler(Looper.getMainLooper())
+              private var active = false
+              override fun onBind(intent: Intent?) = null
+              override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
+                  if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+                  if (active) return START_NOT_STICKY
+                  if (Build.VERSION.SDK_INT < 34) { stopSelf(); return START_NOT_STICKY }
+                  val result = intent?.getParcelableExtra("result", Intent::class.java) ?: run { stopSelf(); return START_NOT_STICKY }
+                  val nm = getSystemService(NotificationManager::class.java)
+                  nm.createNotificationChannel(NotificationChannel("clipcapture", "ClipTok capture", NotificationManager.IMPORTANCE_LOW))
+                  val stop = PendingIntent.getService(this, 1, Intent(this, ClipCaptureService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                  startForeground(41, Notification.Builder(this,"clipcapture").setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("ClipTok: app sharing active").setOngoing(true).addAction(Notification.Action.Builder(null,"Stop sharing",stop).build()).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  try {
+                      val p = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK,result) ?: error("No projection")
+                      projection = p
+                      p.registerCallback(object: MediaProjection.Callback() {
+                          override fun onStop() { stopSelf() }
+                          override fun onCapturedContentResize(width: Int,height: Int) { if(width>0 && height>0) resize(width,height) }
+                      },handler)
+                      val bounds = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+                      val (w,h) = dimensions(bounds.width(), bounds.height())
+                      val r = newReader(w,h)
+                      reader = r
+                      display = p.createVirtualDisplay("ClipTok",w,h,resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,r.surface,null,handler)
+                      active = true
+                  } catch (_:Exception) { stopSelf() }
+                  return START_NOT_STICKY
+              }
+              private fun dimensions(w:Int,h:Int): Pair<Int,Int> {
+                  val scale = 240.0 / max(w,h)
+                  return Pair(max(2,(w*scale).toInt()),max(2,(h*scale).toInt()))
+              }
+              private fun resize(w:Int,h:Int) {
+                  val d = display ?: return
+                  val (nw,nh) = dimensions(w,h)
+                  val r = newReader(nw,nh)
+                  d.setSurface(null); d.resize(nw,nh,resources.displayMetrics.densityDpi); d.setSurface(r.surface)
+                  reader?.close(); reader=r
+              }
+              private fun newReader(w:Int,h:Int): ImageReader {
+                  val r = ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2)
+                  r.setOnImageAvailableListener({ source ->
+                      try {
+                          source.acquireLatestImage()?.use { im ->
+                              val p = im.planes[0]; val b = p.buffer
+                              val pixels = ByteArray(im.width*im.height)
+                              for(y in 0 until im.height) for(x in 0 until im.width) {
+                                  val i=y*p.rowStride+x*p.pixelStride
+                                  if(i+2>=b.limit()) continue
+                                  pixels[y*im.width+x] = (((b.get(i).toInt() and 0xe0)) or ((b.get(i+1).toInt() and 0xe0) shr 3) or ((b.get(i+2).toInt() and 0xc0) shr 6)).toByte()
+                              }
+                              ClipFrames.latest=ClipFrames.Frame(im.width,im.height,pixels)
+                          }
+                      } catch (_:Exception) {}
+                  },handler)
+                  return r
+              }
+              override fun onDestroy() {
+                  active=false; display?.release(); reader?.close(); projection?.stop(); ClipFrames.latest=null
+                  super.onDestroy()
+              }
+          }
+          object ClipFrames {
+              data class Frame(val w:Int,val h:Int,val pixels:ByteArray)
+              @Volatile var latest:Frame?=null
+              fun isRequest(m:ByteArray)=m.size==7 && m[0]==84.toByte() && m[1]==76.toByte() && m[2]==81.toByte()
+              fun response(m:ByteArray):List<ByteArray> {
+                  val seq=m[3]; val w=m[5].toInt() and 255; val h=m[6].toInt() and 255
+                  fun err()=listOf(byteArrayOf(84,76,69,seq,1))
+                  if(w !in 1..48 || h !in 1..72) return err()
+                  val f=latest ?: return err()
+                  val cmd=m[4].toInt()
+                  if(cmd in 1..2) ClipSwipe.current?.swipe(cmd==1)
+                  val raw=ByteArray(w*h)
+                  for(y in 0 until h) for(x in 0 until w) raw[y*w+x]=f.pixels[(y*f.h/h)*f.w+x*f.w/w]
+                  // PackBits format matching the watch decoder.
+                  val enc=java.io.ByteArrayOutputStream()
+                  var i=0
+                  while(i<raw.size) {
+                      var n=1
+                      while(i+n<raw.size && n<128 && raw[i+n]==raw[i]) n++
+                      if(n>=3) { enc.write(127+n); enc.write(raw[i].toInt() and 255); i+=n }
+                      else {
+                          val start=i; i+=n
+                          while(i<raw.size && i-start<128) {
+                              if(i+2<raw.size && raw[i]==raw[i+1] && raw[i]==raw[i+2]) break
+                              i++
+                          }
+                          enc.write(i-start-1); enc.write(raw,start,i-start)
+                      }
+                  }
+                  val compressed=enc.toByteArray(); val mode=if(compressed.size<raw.size) 1 else 0
+                  val payload=if(mode==1) compressed else raw
+                  val out=mutableListOf(byteArrayOf(84,76,83,seq,w.toByte(),h.toByte(),payload.size.toByte(),(payload.size shr 8).toByte(),mode.toByte()))
+                  var off=0
+                  while(off<payload.size) {
+                      val end=min(off+122,payload.size)
+                      out.add(byteArrayOf(84,76,68,seq,off.toByte(),(off shr 8).toByte())+payload.copyOfRange(off,end)); off=end
+                  }
+                  out.add(byteArrayOf(84,76,70,seq,mode.toByte()))
+                  return out
+              }
+          }
+          class ClipSwipe : AccessibilityService() {
+              @Volatile private var pkg=""
+              override fun onServiceConnected() { current=this }
+              override fun onAccessibilityEvent(event:AccessibilityEvent?) {
+                  if(event?.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) pkg=event.packageName?.toString() ?: ""
+              }
+              override fun onInterrupt() {}
+              override fun onDestroy() { if(current===this) current=null; super.onDestroy() }
+              fun swipe(next:Boolean) {
+                  Handler(Looper.getMainLooper()).post {
+                      if(pkg !in setOf("com.zhiliaoapp.musically","com.ss.android.ugc.trill") || ClipFrames.latest==null) return@post
+                      val b=getSystemService(android.view.WindowManager::class.java).currentWindowMetrics.bounds
+                      val x=b.width()*0.45f; val top=b.height()*0.28f; val bottom=b.height()*0.76f
+                      val p=Path().apply { moveTo(x,if(next) bottom else top); lineTo(x,if(next) top else bottom) }
+                      dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p,0,350)).build(),null,null)
+                  }
+              }
+              companion object { @Volatile var current:ClipSwipe?=null }
+          }
+          KOTLIN
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("android/app/src/main")
+          code=root/"java/tools/fmc/companion"
+          p=code/"RpcService.kt"
+          s=p.read_text()
+          needle="            if (parseRequest(m) == null) continue"
+          assert s.count(needle)==1
+          s=s.replace(needle, """            if (ClipFrames.isRequest(m)) {
+                          val name = names[slot] ?: kLock.withLock { packageIn(s, slot) }?.also { names[slot] = it }
+                          if (name == "cliptok-live") {
+                              try {
+                                  val packets = ClipFrames.response(m)
+                                  kLock.withLock { for (packet in packets) s.send(packet) }
+                              } catch (e: WireError) { Log.w(TAG, "ClipTok: ${e.message}") }
+                          }
+                          continue
+                      }
+          """+needle)
+          p.write_text(s)
+          p=root/"AndroidManifest.xml"
+          s=p.read_text().replace("<application",'<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />\n    <application',1)
+          s=s.replace("</application>",'''<activity android:name=".ClipCaptureActivity" android:label="ClipTok Live" android:exported="true">
+                  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <service android:name=".ClipCaptureService" android:foregroundServiceType="mediaProjection" android:exported="false"/>
+              <service android:name=".ClipSwipe" android:label="ClipTok swipe control" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+                  <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                  <meta-data android:name="android.accessibilityservice" android:resource="@xml/clip_swipe"/>
+              </service>
+              </application>''')
+          p.write_text(s)
+          (root/"res/xml/clip_swipe.xml").write_text('''<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:accessibilityEventTypes="typeWindowStateChanged" android:accessibilityFeedbackType="feedbackGeneric" android:canPerformGestures="true" android:canRetrieveWindowContent="false" android:notificationTimeout="50" />''')
+          p=Path("android/app/build.gradle.kts")
+          p.write_text(p.read_text().replace('applicationId = "tools.fmc.companion"','applicationId = "tools.fmc.companion.cliptok"'))
+          PY
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          sdkmanager 'platforms;android-36'
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipTok-Live-Android
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
