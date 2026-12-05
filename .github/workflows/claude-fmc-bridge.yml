@@ -1,0 +1,235 @@
+name: Claude FMC Bridge
+on:
+  push:
+    branches: [claude-fmc-bridge]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: fmctools/companion
+          ref: e1bbce1292b099b2c7f2dd4dca1ce3857efb4b98
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Add local Claude compatibility bridge
+        run: |
+          cat > android/app/src/main/java/tools/fmc/companion/ClaudeBridge.kt <<'KOTLIN'
+          package tools.fmc.companion
+          
+          import android.app.Service
+          import android.content.Intent
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import android.os.Binder
+          import android.os.IBinder
+          import android.os.Parcel
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.Log
+          import org.json.JSONObject
+          import org.json.JSONArray
+          import java.io.ByteArrayOutputStream
+          import java.security.MessageDigest
+          
+          // Local compatibility endpoint for the user-supplied Claude 3.0.0 APK only.
+          // The existing application explicitly supports a Notify bridge. Do not install over a real Notify app.
+          object ClaudeBridge {
+              private const val BASE="com.xiaomi.xms.wearable."
+              private const val NODE="cmf-wp3"
+              private const val CLIENT="com.application.watch.demo"
+              private val CERT="eab23444c031b814acdf372ed04cbc130fe716c131b1e7757bbe76320c9a242f"
+              private val main=Handler(Looper.getMainLooper())
+              @Volatile var linked=false
+              @Volatile private var listener:IBinder?=null
+              private var assemblyId=-1
+              private var part=0
+              private var parts=0
+              private val assembly=ByteArrayOutputStream()
+              private var pendingId=-1
+              private var pendingChat=""
+              private var pendingTs=0L
+              private var ready:List<ByteArray>?=null
+              private var lastTs=0L
+          
+              fun allowed(c:Context,uid:Int):Boolean {
+                  if(c.packageManager.getPackagesForUid(uid)?.contains(CLIENT)!=true) return false
+                  return runCatching {
+                      val p=c.packageManager.getPackageInfo(CLIENT,PackageManager.GET_SIGNING_CERTIFICATES)
+                      p.signingInfo?.apkContentsSigners?.any { sig ->
+                          MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }==CERT
+                      }==true
+                  }.getOrDefault(false)
+              }
+              fun callback(b:IBinder?,desc:String,code:Int=1,write:(Parcel)->Unit={}) {
+                  if(b==null)return
+                  val p=Parcel.obtain();val r=Parcel.obtain()
+                  try {
+                      p.writeInterfaceToken(BASE+desc);write(p)
+                      if(b.transact(code,p,r,0))r.readException()
+                  }catch(e:Exception){Log.w("ClaudeBridge","Local callback failed: "+e.javaClass.simpleName)}
+                  finally{p.recycle();r.recycle()}
+              }
+              private fun async(b:IBinder?,desc:String,code:Int=1,write:(Parcel)->Unit={}) {
+                  main.post{callback(b,desc,code,write)}
+              }
+              private fun status(b:IBinder?,ok:Boolean) = async(b,"message.IMessageCallback"){it.writeInt(1);it.writeInt(if(ok)0 else -4)}
+              fun binder(c:Context):Binder = object:Binder(){
+                  override fun onTransact(code:Int,data:Parcel,reply:Parcel?,flags:Int):Boolean{
+                      if(code==IBinder.INTERFACE_TRANSACTION){reply?.writeString(BASE+"IWearableInterface");return true}
+                      if(!allowed(c,Binder.getCallingUid()))throw SecurityException("Only the supplied Claude APK may use this local bridge")
+                      data.enforceInterface(BASE+"IWearableInterface")
+                      fun node()=data.readString()==NODE
+                      fun permissions():List<String>{
+                          val n=data.readInt();require(n in 0..16)
+                          return List(n){if(data.readInt()!=0)data.readString().orEmpty() else ""}
+                      }
+                      when(code){
+                          1->{reply?.writeNoException();reply?.writeInt(1);return true}
+                          2->{val cb=data.readStrongBinder();val connected=linked
+                              async(cb,"node.INodeCallback"){p->p.writeInt(if(connected)1 else 0);if(connected){p.writeInt(1);p.writeString(NODE);p.writeString("CMF Watch 3 Pro")}}}
+                          3->{val good=node()&&linked;val ps=permissions();val cb=data.readStrongBinder()
+                              async(cb,"auth.IPermissionsCheckCallback"){it.writeBooleanArray(BooleanArray(ps.size){i->good&&ps[i]=="data_manager"})}}
+                          4->{val good=node()&&linked;val ps=permissions();val cb=data.readStrongBinder();val accepted=ps.filter{good&&it=="data_manager"}
+                              async(cb,"auth.IPermissionCallback"){p->p.writeInt(accepted.size);for(x in accepted){p.writeInt(1);p.writeString(x)}}}
+                          5->{val good=node()&&linked;val cb=data.readStrongBinder()
+                              async(cb,"node.IWearAppInstalledCallback"){it.writeInt(if(good)1 else 0)}}
+                          6->{val good=node()&&linked;val permission=if(data.readInt()!=0)data.readString() else null;val cb=data.readStrongBinder()
+                              async(cb,"auth.IPermissionCheckCallback"){it.writeInt(if(good&&permission=="data_manager")1 else 0)}}
+                          7->{val good=node()&&linked;data.readString();val cb=data.readStrongBinder()
+                              // This bridge cannot remotely launch the watch app. Report false.
+                              async(cb,"node.IWearAppLaunchedCallback"){it.writeInt(0)}}
+                          11->{val good=node()&&linked;val payload=data.createByteArray();val cb=data.readStrongBinder()
+                              if(good&&payload!=null&&payload.size<=65536)acceptPhone(payload)
+                              status(cb,good&&payload!=null&&payload.size<=65536)}
+                          12->{val good=node()&&linked;val target=data.readStrongBinder();val cb=data.readStrongBinder()
+                              if(good&&target!=null){listener=target;try{target.linkToDeath({if(listener===target)listener=null},0)}catch(_:Exception){listener=null}}
+                              status(cb,good&&listener!=null)}
+                          13->{val good=node();val cb=data.readStrongBinder();if(good)listener=null;status(cb,good)}
+                          14->{data.readStrongBinder()}
+                          else->return super.onTransact(code,data,reply,flags)
+                      }
+                      reply?.writeNoException();return true
+                  }
+              }
+          
+              private fun packet(id:Int,status:Int,index:Int=0,total:Int=0,body:ByteArray=ByteArray(0)) =
+                  byteArrayOf(67,49,65,id.toByte(),status.toByte(),index.toByte(),total.toByte())+body
+              private fun utf8Limit(s:String,n:Int):String {
+                  val out=StringBuilder();var size=0;var i=0
+                  while(i<s.length){val cp=s.codePointAt(i);val value=String(Character.toChars(cp));val k=value.toByteArray().size
+                      if(size+k>n)break;out.append(value);size+=k;i+=Character.charCount(cp)}
+                  return out.toString()
+              }
+              private fun result(id:Int,code:Int,text:String):List<ByteArray>{
+                  var t=utf8Limit(text,990)
+                  var body=JSONObject().put("text",t).toString().toByteArray()
+                  while(body.size>2048&&t.isNotEmpty()){t=t.dropLast(1);body=JSONObject().put("text",t).toString().toByteArray()}
+                  val total=1+(body.size+120)/121
+                  val out=mutableListOf(packet(id,0,0,total,byteArrayOf(code.toByte(),(code shr 8).toByte(),body.size.toByte(),(body.size shr 8).toByte())))
+                  var off=0;var index=1
+                  while(off<body.size){val end=minOf(off+121,body.size);out.add(packet(id,0,index++,total,body.copyOfRange(off,end)));off=end}
+                  return out
+              }
+              @Synchronized private fun acceptPhone(bytes:ByteArray){
+                  if(pendingId<0)return
+                  val j=runCatching{JSONObject(String(bytes,Charsets.UTF_8))}.getOrNull()?:return
+                  val chat=j.optString("chatId")
+                  if(chat.isNotEmpty()&&chat!=pendingChat)return
+                  val ts=j.optLong("ts",0)
+                  if(j.optString("type")=="answer"&&ts>0&&ts<pendingTs)return
+                  when(j.optString("type")){
+                      "answer"->if(j.optString("text").isNotBlank())ready=result(pendingId,200,j.optString("text"))
+                      "error"->ready=result(pendingId,400,j.optString("text"))
+                  }
+              }
+              fun isRequest(m:ByteArray)=m.size>=5&&m[0]==67.toByte()&&m[1]==49.toByte()&&m[2]==81.toByte()
+              @Synchronized fun receive(m:ByteArray):List<ByteArray>{
+                  val id=m[3].toInt() and 255;val command=m[4].toInt() and 255
+                  fun fail(s:Int)=listOf(packet(id,s))
+                  val target=listener?.takeIf{it.isBinderAlive}
+                  if(command==0x70)return if(target!=null&&linked)listOf(packet(id,0,0,1,byteArrayOf(1))) else fail(4)
+                  if(command==0x42){
+                      if(pendingId!=id)return emptyList()
+                      val out=ready?:return emptyList();ready=null;pendingId=-1;pendingChat="";return out
+                  }
+                  if(command!=0x41||m.size<8)return fail(1)
+                  if(target==null||!linked)return fail(4)
+                  val index=m[5].toInt() and 255;val count=m[6].toInt() and 255
+                  if(count !in 1..9||index>=count)return fail(1)
+                  if(index==0){assembly.reset();assemblyId=id;part=0;parts=count;pendingId=-1;ready=null}
+                  if(id!=assemblyId||index!=part||parts!=count)return fail(1)
+                  assembly.write(m,7,m.size-7);part++
+                  if(part<parts)return emptyList()
+                  val j=runCatching{JSONObject(String(assembly.toByteArray(),Charsets.UTF_8))}.getOrNull()?:return fail(1)
+                  if(j.optString("type")!="query"||j.optString("text").isBlank()||j.optString("chatId") !in setOf("cmf-wp3-1","cmf-wp3-2","cmf-wp3-3"))return fail(1)
+                  val ts=maxOf(System.currentTimeMillis(),lastTs+1);lastTs=ts
+                  j.put("ts",ts)
+                  val history=j.optJSONArray("history")?:JSONArray()
+                  for(i in 0 until history.length()){history.optJSONObject(i)?.put("ts",ts-(history.length()-1-i)*1000L)}
+                  pendingId=id;pendingChat=j.optString("chatId");pendingTs=ts;ready=null
+                  val payload=j.toString().toByteArray()
+                  async(target,"message.IMessageListener"){p->p.writeString(NODE);p.writeByteArray(payload)}
+                  return emptyList()
+              }
+          }
+          class ClaudeCompatService:Service(){
+              override fun onBind(intent:Intent?):IBinder=ClaudeBridge.binder(this)
+          }
+          KOTLIN
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/main/java/tools/fmc/companion/RpcService.kt")
+          s=p.read_text()
+          needle="                listen(session, phone)"
+          assert s.count(needle)==1
+          s=s.replace(needle,"                ClaudeBridge.linked = true\n                listen(session, phone)")
+          needle="                link.disconnect()"
+          assert s.count(needle)==1
+          s=s.replace(needle,"                ClaudeBridge.linked = false\n                link.disconnect()")
+          needle="            if (parseRequest(m) == null) continue"
+          assert s.count(needle)==1
+          s=s.replace(needle,"""            if (ClaudeBridge.isRequest(m)) {
+                          val name = names[slot] ?: kLock.withLock { packageIn(s, slot) }?.also { names[slot] = it }
+                          if (name == "ClaudeBridge") {
+                              try {
+                                  val replies = ClaudeBridge.receive(m)
+                                  kLock.withLock { for (r in replies) s.send(r) }
+                              } catch (e: WireError) { Log.w(TAG, "Claude bridge: ${e.message}") }
+                          }
+                          continue
+                      }
+          """+needle)
+          p.write_text(s)
+          p=Path("android/app/build.gradle.kts")
+          s=p.read_text().replace('applicationId = "tools.fmc.companion"','applicationId = "com.mc.xiaomi1"')
+          p.write_text(s)
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          s=p.read_text().replace('android:label="@string/app_name"','android:label="Claude FMC Bridge"',1)
+          s=s.replace("<queries>","<queries>\n        <package android:name=\"com.application.watch.demo\"/>",1)
+          s=s.replace("</application>",'''<service android:name=".ClaudeCompatService" android:exported="true">
+                  <intent-filter><action android:name="com.xiaomi.wearable.XMS_WEARABLE_SERVICE"/></intent-filter>
+              </service>
+              </application>''')
+          p.write_text(s)
+          PY
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Claude-FMC-Bridge
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
