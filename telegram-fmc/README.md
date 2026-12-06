@@ -1,0 +1,1 @@
+Telegram notification viewer for FMC. No Telegram API, bot or token. Uses active Android notifications through FMC Companion. No message sending or chat history. Bluetooth transport is not confidential; only enable text sharing if acceptable. WP3 v29 RPC compatibility is unverified. Build artifact is experimental. No firmware or loader changes.
