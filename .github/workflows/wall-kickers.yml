@@ -30,6 +30,14 @@ jobs:
           git -C sdk-build checkout b1128d651c0b881652e9b9a7ad69b133ee443b10
           mkdir -p sdk-build/sdk/examples/wall-jump/src
           cp wall-kickers/src/main.rs sdk-build/sdk/examples/wall-jump/src/main.rs
+          python - <<'PY'
+          import base64,hashlib,zlib,pathlib
+          data=pathlib.Path('wall-kickers/skin_pixels.b64').read_text().strip()
+          assert hashlib.sha256(data.encode()).hexdigest()=='2fdaa8463abf107d6fd85a66c2eeb451158656e3fae3505406e07845f9512bef'
+          raw=zlib.decompress(base64.b64decode(data,validate=True))
+          assert len(raw)==35*1088
+          pathlib.Path('sdk-build/sdk/examples/wall-jump/src/skin_pixels.bin').write_bytes(raw)
+          PY
           sed 's/vibration-lab/wall-jump/g' sdk-build/sdk/examples/vibration-lab/Cargo.toml > sdk-build/sdk/examples/wall-jump/Cargo.toml
           sed -i 's/members = \[/members = ["examples\/wall-jump", /' sdk-build/sdk/Cargo.toml
       - name: Build icon and application
@@ -56,11 +64,11 @@ jobs:
           export WP2_ICON="$PWD/target/wall-jump.wp2icon"
           (cd sdk && cargo build --release -p wall-jump)
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/wall-jump target/wall-jump.bin
-          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 3 --output target/wall-jump.wp2app
+          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 4 --output target/wall-jump.wp2app
           uv run --locked wp2apps info target/wall-jump.wp2app
           test -s target/wall-jump.wp2app
       - uses: actions/upload-artifact@v4
         with:
-          name: Wall-Jump-CMF-v3
+          name: Wall-Jump-CMF-v4
           path: sdk-build/target/wall-jump.wp2app
           if-no-files-found: error
