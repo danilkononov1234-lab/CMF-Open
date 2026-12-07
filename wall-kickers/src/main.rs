@@ -114,9 +114,9 @@ const BODY_HALF:i32=15;
 const NORMAL:u32=0; const SPIKES:u32=1; const ELECTRIC:u32=2;
 const SPRING:u32=3; const CRUMBLE:u32=4; const MOVING:u32=5; const SAW:u32=6; const ROTATING:u32=7; const BALL:u32=8; const BELT:u32=9;
 struct Pole{x:i32,lo:i32,hi:i32,kind:u32}
-struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32,last_scored:i32,fx:i32,fy:i32,sub:u32,shield:bool,pickup:i32,banked_score:u32,fps:u32,coin_flash:i32,jump_fx:i32,sfx:u8,checkpoint_score:u32,checkpoint_h:i32,checkpoint_side:i32,cam_x:i32}
+struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32,last_scored:i32,fx:i32,fy:i32,sub:u32,shield:bool,pickup:i32,banked_score:u32,fps:u32,coin_flash:i32,jump_fx:i32,sfx:u8,checkpoint_score:u32,checkpoint_h:i32,checkpoint_side:i32,cam_x:i32,spring_air:bool}
 impl Run{
- fn new(seed:u32,map:usize)->Self{let mut g=Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0,last_scored:0,fx:0,fy:0,sub:0,shield:false,pickup:0,banked_score:0,fps:0,coin_flash:0,jump_fx:0,sfx:0,checkpoint_score:0,checkpoint_h:0,checkpoint_side:1,cam_x:0};let p=g.pole(0);g.wall=g.side(0);g.x=p.x+g.wall*(WALL_HALF+BODY_HALF);g}
+ fn new(seed:u32,map:usize)->Self{let mut g=Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0,last_scored:0,fx:0,fy:0,sub:0,shield:false,pickup:0,banked_score:0,fps:0,coin_flash:0,jump_fx:0,sfx:0,checkpoint_score:0,checkpoint_h:0,checkpoint_side:1,cam_x:0,spring_air:false};let p=g.pole(0);g.wall=g.side(0);g.x=p.x+g.wall*(WALL_HALF+BODY_HALF);g}
  fn side(&self,i:i32)->i32{if (i as u32^self.seed)&1==0{1}else{-1}}
  // A continuous, seeded route winds sideways over many screens.
  fn path_center(&self,i:i32)->i32{
@@ -144,10 +144,10 @@ impl Run{
  }
  fn gone(&self,i:i32)->bool{self.broken.contains(&i)}
  fn break_wall(&mut self,i:i32){self.broken[self.break_at]=i;self.break_at=(self.break_at+1)%8;}
- fn launch(&mut self,dir:i32,boost:bool){self.vx=dir*if boost{2150}else{2050};self.vy=if boost{3000}else{2800};self.sfx=if boost{3}else{1};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;self.jump_fx=10;}
- fn spring_launch(&mut self,i:i32){let p=self.pole(i);let next=self.pole(i+1);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.launch(dir,true);self.h=self.h.clamp(p.lo+8,p.hi-8);let tx=next.x+self.side(i+1)*(WALL_HALF+BODY_HALF);let distance=(tx-self.x).abs();let ticks=((distance*256+2149)/2150).clamp(8,28);let target=self.h.clamp(next.lo+16,next.hi-16);let rise=target-self.h;self.vy=((rise*256+GRAVITY*ticks*(ticks-1)/2)/ticks).clamp(900,3150);self.grip=i;self.safe=self.safe.max(18);}
- fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.vx=d*1850;self.vy=1150;self.sfx=2;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
- fn release(&mut self){self.hold=false;if self.vy>2480&&self.age<6&&self.spin==0{self.vy=2480}}
+ fn launch(&mut self,dir:i32,boost:bool){self.spring_air=boost;self.vx=dir*if boost{2150}else{2050};self.vy=if boost{3000}else{2800};self.sfx=if boost{3}else{1};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;self.jump_fx=10;}
+ fn spring_launch(&mut self,i:i32){let p=self.pole(i);let next=self.pole(i+1);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.launch(dir,true);self.h=self.h.clamp(p.lo+8,p.hi-8);let tx=next.x+self.side(i+1)*(WALL_HALF+BODY_HALF);let distance=(tx-self.x).abs();let ticks=((distance*256+2149)/2150).max(1);let target=self.h.clamp(next.lo+16,next.hi-16);let rise=target-self.h;self.vy=((rise*256+GRAVITY*ticks*(ticks-1)/2)/ticks).clamp(-1000,4800);self.grip=i;self.safe=self.safe.max(18);}
+ fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.spring_air=false;self.vx=d*1850;self.vy=1150;self.sfx=2;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
+ fn release(&mut self){self.hold=false;if !self.spring_air&&self.vy>2480&&self.age<6&&self.spin==0{self.vy=2480}}
  fn coin(&self,row:i32)->i32{self.path_center(row)-58+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
  fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<40}
  fn electric_warn(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112>=96}
@@ -164,7 +164,7 @@ impl Run{
  (p.kind==BALL&&{let(x,y)=self.ball(p,i);let dx=self.x-x;let dy=self.h-y;dx.abs()<29&&dy.abs()<29&&dx*dx+dy*dy<29*29})
  }
  fn take_hit(&mut self){if self.safe>0{return}if self.shield{self.shield=false;self.safe=75;self.sfx=6;}else{self.dead=true;self.sfx=7;}}
- fn revive(&mut self)->bool{if self.checkpoint<=self.continued{return false}let i=self.checkpoint;let p=self.pole(i);let dir=self.checkpoint_side;self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.h=self.checkpoint_h.clamp(p.lo+5,p.hi-5);self.wall=dir;self.grip=i;self.cam=(self.h-96).max(0);self.cam_x=self.x-233;self.vx=0;self.vy=0;self.spin=0;self.flip=false;self.dead=false;self.safe=48;self.fx=0;self.fy=0;self.continued=i;self.buffer=0;self.slide=0;self.hold=false;true}
+ fn revive(&mut self)->bool{if self.checkpoint<=self.continued{return false}let i=self.checkpoint;let p=self.pole(i);let dir=self.checkpoint_side;self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.h=self.checkpoint_h.clamp(p.lo+5,p.hi-5);self.wall=dir;self.grip=i;self.cam=(self.h-96).max(0);self.cam_x=self.x-233;self.vx=0;self.vy=0;self.spin=0;self.flip=false;self.dead=false;self.spring_air=false;self.safe=48;self.fx=0;self.fy=0;self.continued=i;self.buffer=0;self.slide=0;self.hold=false;true}
  fn step(&mut self){if self.dead{return}self.sub+=2;if self.sub>=3{self.sub-=3;self.t=self.t.wrapping_add(1);}self.age=self.age.saturating_add(1);if self.safe>0{self.safe-=1}if self.coin_flash>0{self.coin_flash-=1}if self.jump_fx>0{self.jump_fx-=1}
  if self.spin>0{self.spin+=1;if self.spin>18{self.spin=0}}
  if self.wall!=0{
@@ -184,7 +184,7 @@ impl Run{
  let cross=oh+(self.h-oh)*delta/dx;
  if cross>=p.lo-4&&cross<=p.hi+4&&delta.abs()<dist{dist=delta.abs();hit=i;edge=ex;hit_h=cross;}
  }}}
- if hit>=0{let p=self.pole(hit);self.x=edge;self.h=hit_h;self.fx=0;self.fy=0;let dir=if self.vx>0{-1}else{1};if self.hurt(&p,hit){self.take_hit();}if !self.dead{if hit>self.last_scored{self.last_scored=hit;self.shown_score=self.shown_score.saturating_add(1);self.score_flash=18;}if p.kind==SPRING{self.spring_launch(hit);}else{self.wall=dir;self.grip=hit;self.vx=0;self.vy=0;self.flip=false;self.spin=0;self.slide=0;self.age=0;
+ if hit>=0{let p=self.pole(hit);self.x=edge;self.h=hit_h;self.fx=0;self.fy=0;let dir=if self.vx>0{-1}else{1};if self.hurt(&p,hit){self.take_hit();}if !self.dead{if hit>self.last_scored{self.last_scored=hit;self.shown_score=self.shown_score.saturating_add(1);self.score_flash=18;}if p.kind==SPRING{self.spring_launch(hit);}else{self.spring_air=false;self.wall=dir;self.grip=hit;self.vx=0;self.vy=0;self.flip=false;self.spin=0;self.slide=0;self.age=0;
  self.sfx=4;if self.shown_score/10>self.checkpoint_score/10&&p.kind==NORMAL{self.checkpoint=hit;self.checkpoint_score=self.shown_score;self.checkpoint_h=self.h;self.checkpoint_side=dir;self.sfx=8;}
  if self.buffer>0{self.launch(dir,false);}
  }}}
