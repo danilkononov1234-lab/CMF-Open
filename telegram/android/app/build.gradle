@@ -1,8 +1,12 @@
 plugins { id 'com.android.application' }
+def id = System.getenv('TG_API_ID') ?: '0'
+def hash = System.getenv('TG_API_HASH') ?: ''
+if (!(id ==~ /[0-9]+/) || !(hash ==~ /([a-fA-F0-9]{32})?/)) throw new GradleException('Invalid Telegram application registration')
 android {
+ buildFeatures { buildConfig true }
  namespace 'com.telegramwatch.fmc'
  compileSdk 35
- defaultConfig { applicationId 'com.telegramwatch.fmc'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1-alpha'; ndk { abiFilters 'arm64-v8a' } }
+ defaultConfig { applicationId 'com.telegramcmf.bridge'; minSdk 26; targetSdk 34; versionCode 2; versionName '0.2-diagnostic'; buildConfigField 'int', 'TG_API_ID', id; buildConfigField 'String', 'TG_API_HASH', '"' + hash + '"'; ndk { abiFilters 'arm64-v8a' } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
-dependencies { implementation 'io.github.tdlib-android:core:0.1.3' }
+dependencies { implementation 'com.google.zxing:core:3.5.3'; implementation 'io.github.tdlib-android:core:0.1.1' }
