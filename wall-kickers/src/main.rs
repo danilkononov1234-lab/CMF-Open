@@ -61,45 +61,85 @@ fn sprite(a:&Api,x:i32,y:i32,s:usize,d:i32,t:u32){let(_,c,accent)=SKINS[s];let f
  if s!=9{rect(a,x-8,y+16-feet,6,6,c);rect(a,x+2,y+13+feet,6,6,c);}
  let ex=x+4*d;rect(a,ex-8,y-7,5,6,K);rect(a,ex+3,y-7,5,6,K);rect(a,ex-7,y-7,2,2,W);rect(a,ex+4,y-7,2,2,W);
 }
-struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,coins:u32,last:i32,t:u32,dead:bool}
+struct Pole{x:i32,lo:i32,hi:i32,kind:u32}
+struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,coins:u32,last:i32,t:u32,spin:i32,dead:bool}
 impl Run{
- fn new(seed:u32)->Self{Self{x:125,h:0,vx:0,vy:0,wall:1,flip:false,hold:false,cam:0,peak:0,seed,coins:0,last:-1,t:0,dead:false}}
- fn jump(&mut self){self.hold=true;if self.wall!=0{self.vx=self.wall*18;self.vy=21;self.wall=0;self.flip=true;}else if self.flip{self.vx=-self.vx;self.vy=19;self.flip=false;}}
- fn release(&mut self){self.hold=false;if self.vy>17{self.vy=17}}
- fn tile(&self,row:i32,side:i32)->u32{if row<2||row%3==0{return 0}let q=mix(self.seed^(row as u32).wrapping_mul(973733));if (q&1==0)==(side==1){if q%7==0&&row>6{2}else if q%4==0||row>18{1}else{0}}else{0}}
- fn coin(&self,row:i32)->i32{145+(mix(self.seed^(row as u32).wrapping_mul(137))%176)as i32}
+ fn new(seed:u32)->Self{Self{x:126,h:16,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,coins:0,last:-1,t:0,spin:0,dead:false}}
+ fn pole(&self,i:i32)->Pole{let q=mix(self.seed^(i as u32).wrapping_mul(973733));let x=if i==0{104}else if i%2==0{88+(q%46)as i32}else{330+(q%35)as i32};let lo=if i==0{-40}else{i*154-48+(q%20)as i32};let hi=if i==0{130}else{lo+190+(q%35)as i32};Pole{x,lo,hi,kind:if i>3&&q%5==0{1}else if i>7&&q%7==0{2}else{0}}}
+ fn jump(&mut self){self.hold=true;if self.wall!=0{self.vx=self.wall*15;self.vy=22;self.wall=0;self.flip=true;self.spin=0;}else if self.flip{self.vx=-self.vx;self.vy=21;self.flip=false;self.spin=1;}}
+ fn release(&mut self){self.hold=false;if self.vy>20{self.vy=20}}
+ fn coin(&self,row:i32)->i32{160+(mix(self.seed^(row as u32).wrapping_mul(137))%147)as i32}
  fn step(&mut self){if self.dead{return}self.t=self.t.wrapping_add(1);
-  if self.wall==0{self.x+=self.vx;self.h+=self.vy;self.vy-=if self.vy>0{1}else{2};
-   let side=if self.x<=125{1}else if self.x>=341{-1}else{0};
-   if side!=0{self.x=if side==1{125}else{341};let tile=self.tile(self.h.max(0)/100,side);if tile==1{self.dead=true;}else if tile==2{self.vx=side*12;}else{self.wall=side;self.vx=0;self.vy=0;self.flip=false;}}
-  }else if self.h>0{self.h-=2;let tile=self.tile(self.h/100,self.wall);if tile==1{self.dead=true;}else if tile==2{self.vx=self.wall*12;self.wall=0;self.vy=-4;}}
-  if self.h>self.peak{self.peak=self.h}self.cam=self.cam.max(self.h-120);
-  let row=self.h.max(0)/100;if row>0&&row>self.last&&(self.h-row*100-50).abs()<22&&(self.x-self.coin(row)).abs()<24{self.coins+=1;self.last=row;}
-  if self.h<self.cam-90{self.dead=true}if self.h<0&&self.cam==0{self.h=0;if self.wall==0{self.dead=true}}
+ if self.spin>0{self.spin+=1;if self.spin>16{self.spin=0}}
+ if self.wall==0{let ox=self.x;self.x+=self.vx;self.h+=self.vy;self.vy-=1;
+  let row=self.h.max(0)/154;for i in (row-2).max(0)..=row+2{let p=self.pole(i);if self.h<p.lo-9||self.h>p.hi+9{continue}
+  let right=self.vx>0;let edge=if right{p.x-22}else{p.x+22};
+  if (right&&ox<=edge&&self.x>=edge)||(!right&&ox>=edge&&self.x<=edge){
+   if p.kind==1&&self.h>p.hi-48{self.dead=true;break;}
+   if p.kind==2&&self.t/12%4==0{self.dead=true;break;}
+   self.x=edge;self.wall=if right{-1}else{1};self.grip=i;self.vx=0;self.vy=0;self.flip=false;self.spin=0;break;
+  }}
+ }else{let p=self.pole(self.grip);if self.h>0||self.grip!=0{self.h-=2;}if self.h<p.lo-8{self.wall=0;self.vx=0;self.vy=-3;self.flip=true;}}
+ self.peak=self.peak.max(self.h);let target=(self.h-75).max(0);if target>self.cam{self.cam+=(target-self.cam+3)/4}
+ let row=self.h.max(0)/154;if row>0&&row>self.last&&(self.h-row*154-68).abs()<18&&(self.x-self.coin(row)).abs()<20{self.coins+=1;self.last=row;}
+ if self.h<self.cam-112||self.h< -58||self.x< -30||self.x>496{self.dead=true}
  }
  fn score(&self)->u32{(self.peak.max(0)/10)as u32}
 }
-fn backdrop(a:&Api,s:&Save,cam:i32){let(_,bg,mid,edge)=MAPS[s.map];a.rect(0,0,a.width,a.height,bg);
- for i in 0..9{let x=25+i*51;let q=mix((i as u32)*79+s.map as u32*31);let h=35+(q%110)as i32;let y=330+(cam/4).rem_euclid(65)-h;
- match s.map{0|8=>{rect(a,x,y,9,190,mid);rect(a,x-13,y-20,35,30,edge);rect(a,x-6,y-32,22,16,edge);}
- 1|2|3|7=>{for k in 0..5{rect(a,x+k*4,y+k*12,45-(k*8)as u16,13,mid);}}
- 4|5|9=>{let yy=((q%360)as i32+cam/3).rem_euclid(420);rect(a,x,yy,5,5,edge);rect(a,x+16,((yy+117)%420),3,3,W);}
- _=>{rect(a,x,y,40,180,mid);for k in 0..4{rect(a,x+7,y+12+k*21,7,8,edge);rect(a,x+23,y+12+k*21,7,8,edge);}}}
- }}
-fn draw(a:&Api,s:&Save,g:&Run){backdrop(a,s,g.cam);let(_,_,mid,edge)=MAPS[s.map];let lo=(g.cam-150).max(0)/100;let hi=(g.cam+420)/100;
- for row in lo..=hi{let y=345-(row*100-g.cam)-100;
-  for side in [1,-1]{let x=if side==1{63}else{356};let tile=g.tile(row,side);if tile!=2{rect(a,x,y,47,100,mid);rect(a,if side==1{101}else{356},y,9,100,edge);for i in 0..4{rect(a,x+3,y+i*25,39,2,K);}
-   if tile==1{for j in 0..4{for k in 0..6{let width=12-k*2;let xx=if side==1{110+k*2}else{356-12};rect(a,xx,y+j*25+2+k*2,width as u16,2,0xf9a0);}}}}
-  }
-  if row>0&&row>g.last{let x=g.coin(row);let yy=345-(row*100+50-g.cam);rect(a,x-6,yy-7,12,14,GOLD);rect(a,x-2,yy-4,4,8,W);}
+fn rgb(r:u32,g:u32,b:u32)->u16{(((r>>3)<<11)|((g>>2)<<5)|(b>>3))as u16}
+fn blend(a:u16,b:u16,t:u32)->u16{let f=|x:u32,y:u32|((x*(32-t)+y*t)/32)as u16;(f((a>>11)as u32,(b>>11)as u32)<<11)|(f(((a>>5)&63)as u32,((b>>5)&63)as u32)<<5)|f((a&31)as u32,(b&31)as u32)}
+fn disc(a:&Api,x:i32,y:i32,r:i32,c:u16){for j in (-r..=r).step_by(4){let mut w=r;while w*w+j*j>r*r{w-=1;}rect(a,x-w,y+j,(2*w+1)as u16,4,c)}}
+fn cloud(a:&Api,x:i32,y:i32,c:u16,shade:u16){rect(a,x-33,y,82,13,shade);disc(a,x-20,y-1,14,c);disc(a,x,y-9,22,c);disc(a,x+21,y-4,16,c);rect(a,x-25,y,78,8,c);rect(a,x+35,y+8,33,3,c)}
+fn palette(map:usize)->(u16,u16,u16,u16,u16){match map{
+0=>(0xfcc1,0xff68,0x7d8c,0x24a5,0x3da6),
+1=>(0xeaa5,0xff33,0xd4a7,0xaa65,0xf668),
+2=>(0x65bf,0xcfff,0x6d9c,0x34b7,0x65fe),
+3=>(0x3808,0xda45,0x7b49,0x5185,0xc30a),
+4=>(0x0848,0x4134,0x39d5,0x21ad,0x6b5b),
+5=>(0x0210,0x5e7d,0x3d5a,0x02d0,0x0c55),
+6=>(0x92f0,0xfdb5,0x9bd3,0x422c,0x6350),
+7=>(0x10a9,0x6a36,0x4a91,0x29aa,0x6bb1),
+8=>(0xfbd7,0xff3b,0xdb16,0xb2af,0xf536),
+_=>(0x100c,0x4018,0x631b,0x2810,0x6a1f)}}
+fn backdrop(a:&Api,s:&Save,cam:i32){let(top,bottom,far,dark,light)=palette(s.map);for i in 0..16{rect(a,0,i*30,466,30,blend(top,bottom,(i*2)as u32));}
+ for i in 0..4{let q=mix(i as u32*691+123);let x=(q%430)as i32;let y=(i*136+cam/5).rem_euclid(560)-45;if s.map==4||s.map==9{rect(a,x,y,4,4,W);rect(a,x+31,y+35,3,3,far)}else{cloud(a,x,y,if s.map==3{0x9a69}else{0xf7ff},if s.map==3{dark}else{0xb71e});}}
+ for i in 0..4{let y=(i*150+cam/3).rem_euclid(600)-65;let q=mix(900+i as u32*973);let x=if i%2==0{(q%72)as i32}else{350+(q%70)as i32};
+ match s.map{0|8=>{disc(a,x,y,50,far);disc(a,x+25,y-19,28,far);rect(a,x-5,y,11,72,far);},4|5|9=>{disc(a,x,y,24,far);disc(a,x-9,y-7,10,blend(far,bottom,12));},_=>{for j in 0..6{rect(a,x+j*8-36,y+j*12,90-(j*12)as u16,14,far)}}}}
+ // Meandering foreground silhouette made of textured tile strips, separate from the playable poles.
+ for j in 0..16{let y=j*32;let row=(cam+466-y).div_euclid(32);let wave=(row.rem_euclid(18)-9).abs();let center=233+(wave-4)*15;let half=67+(mix(row.div_euclid(3)as u32)%32)as i32;
+ rect(a,center-half,y,(half*2)as u16,32,dark);
+ if s.map==0||s.map==8{for k in 0..3{let yy=y+k*11;let q=mix((row as u32).wrapping_mul(23)+k as u32);let r=10+(q%9)as i32;disc(a,center-half,yy,r,dark);disc(a,center+half,yy,r,dark);rect(a,center-half-5,yy-3,5,4,light);rect(a,center+half-5,yy-3,5,4,light);}
+ if row%5==0{rect(a,center+10,y+6,7,5,light);rect(a,center+6,y+10,15,5,light);}}
+ else{rect(a,center-half,y,6,32,light);rect(a,center+half-6,y,6,32,light);if row%2==0{rect(a,center-half+18,y+6,38,3,light);rect(a,center+10,y+22,43,3,light);}}
  }
- if g.cam==0{rect(a,63,369,340,12,edge)}
- let y=345-(g.h-g.cam);sprite(a,g.x,y,s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t);
- number(a,36,"",g.score());number(a,60,"Монеты",g.coins);a.show();
 }
-fn menu(a:&Api,s:&Save){backdrop(a,s,0);txt(a,58,"WALL JUMP",W);sprite(a,233,132,s.skin,1,0);number(a,175,"Рекорд",s.best);number(a,197,"Монеты",s.cash);btn(a,229,"ИГРАТЬ",GOLD);btn(a,277,"СКИНЫ",0x9e7f);btn(a,325,"КАРТЫ",0x7ef0);txt(a,383,"Нажми - прыгай",W);a.show()}
+const NUM:[u16;10]=[0b111101101101111,0b010110010010111,0b111001111100111,0b111001111001111,0b101101111001001,0b111100111001111,0b111100111101111,0b111001001001001,0b111101111101111,0b111101111001111];
+fn big_score(a:&Api,score:u32){let mut n=score;let mut d=[0usize;8];let mut len=0;loop{d[len]=(n%10)as usize;len+=1;n/=10;if n==0||len==8{break}}let x=233-len as i32*13;for i in 0..len{let bits=NUM[d[len-1-i]];for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,x+i as i32*26+xx*7-2,31+yy*7-2,11,11,0x1082);}}}for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,x+i as i32*26+xx*7,31+yy*7,7,7,W);}}}}}
+fn pole_draw(a:&Api,p:&Pole,cam:i32,t:u32){let y=330-(p.hi-cam);let h=(p.hi-p.lo)as u16;let c=if p.kind==2{if t/12%4==0{GOLD}else{0x7bcf}}else{0xd3a4};
+ rect(a,p.x-9,y,18,h,0x3183);rect(a,p.x-6,y+3,12,h-6,c);rect(a,p.x-5,y+5,4,h-10,if p.kind==2{W}else{0xfe66});rect(a,p.x+5,y+6,2,h-12,0x92a4);
+ rect(a,p.x-6,y+2,12,5,GOLD);rect(a,p.x-6,y+h as i32-7,12,5,0x9a64);
+ if p.kind==1{for j in 0..3{for k in 0..5{let w=12-k*2;rect(a,p.x+9,y+4+j*15+k*2,w as u16,2,0x6000);rect(a,p.x-9-w,y+4+j*15+k*2,w as u16,2,0xf986);}}}
+ if p.kind==2{for j in 0..(h/14){let yy=y+7+j as i32*14;rect(a,p.x-5,yy,10,3,0x2104);}}
+}
+const BODY:[&str;15]=["....kk..kk....","...kcckkcck...","..kcccccccck..","..kchhccchhk..",".kchhhccchhhk.",".kchkhcckhhhk.",".kchkhcckhhhk.",".kchhhhhhhhhk.","..khhkkkhhhk..","...kkkkkkkk...","..kccaaacck...","..kccaaaccck..",".kcckccckcck..","..kkkccckkk...","....kkkk......"];
+fn actor(a:&Api,x:i32,y:i32,s:usize,d:i32,t:u32,spin:i32,wall:i32){let(_,c,ac)=SKINS[s];let face=blend(c,0xffdf,20);let outline=0x2983;let q=if spin==0{0}else{(spin/4).min(3)};
+ for (j,row) in BODY.iter().enumerate(){for(i,ch)in row.bytes().enumerate(){if ch==b'.'{continue}let mut u=i as i32-7;let mut v=j as i32-7;if d<0{u=-u}if q==1{let tmp=u;u=-v;v=tmp}else if q==2{u=-u;v=-v}else if q==3{let tmp=u;u=v;v=-tmp}
+ let color=match ch{b'k'=>outline,b'c'=>c,b'h'=>face,_=>ac};rect(a,x+u*3,y+v*3,3,3,color);}}
+ if spin==0{if s==3{rect(a,x-12,y-29,6,10,c);rect(a,x+6,y-29,6,10,c);}if s==5{rect(a,x-2,y-29,4,9,ac);}if s==7||s==22{rect(a,x-13,y-10,26,5,ac);}if wall!=0{rect(a,x-wall*19,y-3,7,7,c);rect(a,x-wall*19,y+11,7,5,c);}else{rect(a,x-8,y+20+(t%2)as i32*3,7,4,c);}}
+}
+fn draw(a:&Api,s:&Save,g:&Run){backdrop(a,s,g.cam);
+ let lo=(g.cam-190).max(0)/154;let hi=(g.cam+440)/154+1;
+ for i in lo..=hi{let p=g.pole(i);pole_draw(a,&p,g.cam,g.t);if i>0&&i>g.last{let yy=330-(i*154+68-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}
+ if i>0&&i%6==0{let yy=330-(i*154-g.cam);for k in 0..29{rect(a,k*16,yy,9,2,0x3164);}rect(a,p.x-5,yy-24,5,23,GOLD);rect(a,p.x,yy-24,15,9,0xf9ac);}
+ }
+ if g.wall==0{for j in 1..4{let xx=g.x-g.vx*j;let yy=330-(g.h-g.cam)+g.vy*j;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
+ actor(a,g.x,330-(g.h-g.cam),s.skin,if g.wall!=0{-g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);
+ if g.cam==0&&g.peak<30{txt(a,393,"Нажми для прыжка",W);}
+ big_score(a,g.score());a.show();
+}
+fn menu(a:&Api,s:&Save){backdrop(a,s,0);txt(a,58,"WALL JUMP",W);actor(a,233,132,s.skin,1,0,0,0);number(a,175,"Рекорд",s.best);number(a,197,"Монеты",s.cash);btn(a,229,"ИГРАТЬ",GOLD);btn(a,277,"СКИНЫ",0x9e7f);btn(a,325,"КАРТЫ",0x7ef0);txt(a,383,"Нажми - прыгай",W);a.show()}
 fn shop(a:&Api,s:&Save,skin:bool,i:usize){backdrop(a,s,0);txt(a,55,if skin{"СКИНЫ"}else{"КАРТЫ"},W);number(a,80,"Монеты",s.cash);
- if skin{sprite(a,233,170,i,1,0);txt(a,214,SKINS[i].0,W);}else{let(_,bg,mid,edge)=MAPS[i];a.rect(133,130,200,75,bg);a.rect(144,140,28,55,mid);a.rect(294,140,28,55,edge);txt(a,214,MAPS[i].0,W);}
+ if skin{actor(a,233,170,i,1,0,0,0);txt(a,214,SKINS[i].0,W);}else{let(_,bg,mid,edge)=MAPS[i];a.rect(133,130,200,75,bg);a.rect(144,140,28,55,mid);a.rect(294,140,28,55,edge);txt(a,214,MAPS[i].0,W);}
  let mut b=Line::new();let _=write!(b,"<  {} / {}  >",i+1,if skin{24}else{10});txt(a,249,b.s(),W);
  let unlocked=if skin{s.skins&(1<<i)!=0}else{s.maps&(1<<i)!=0};let selected=if skin{s.skin==i}else{s.map==i};
  if selected{btn(a,287,"ВЫБРАН",0x7ef0)}else if unlocked{btn(a,287,"ВЫБРАТЬ",GOLD)}else{let mut l=Line::new();let _=write!(l,"КУПИТЬ {}",if skin{5+i*3}else{10+i*5});btn(a,287,l.s(),GOLD)}
