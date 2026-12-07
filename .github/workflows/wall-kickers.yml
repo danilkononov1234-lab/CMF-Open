@@ -36,7 +36,21 @@ jobs:
           assert hashlib.sha256(data.encode()).hexdigest()=='2fdaa8463abf107d6fd85a66c2eeb451158656e3fae3505406e07845f9512bef'
           raw=zlib.decompress(base64.b64decode(data,validate=True))
           assert len(raw)==35*1088
-          pathlib.Path('sdk-build/sdk/examples/wall-jump/src/skin_pixels.bin').write_bytes(raw)
+          packed=bytearray()
+          for k in range(35):
+              sprite=raw[k*1088:(k+1)*1088]
+              packed.extend(sprite[:64])
+              pixels=sprite[64:]
+              assert max(pixels)<32
+              chunk=bytearray(640)
+              for i,v in enumerate(pixels):
+                  j,shift=divmod(i*5,8)
+                  chunk[j]|=(v<<shift)&255
+                  if shift>3: chunk[j+1]|=v>>(8-shift)
+              assert all(((int.from_bytes(chunk[i*5//8:i*5//8+2],'little')>>(i*5%8))&31)==v for i,v in enumerate(pixels))
+              packed.extend(chunk)
+          assert len(packed)==35*704
+          pathlib.Path('sdk-build/sdk/examples/wall-jump/src/skin_pixels.bin').write_bytes(packed)
           PY
           sed 's/vibration-lab/wall-jump/g' sdk-build/sdk/examples/vibration-lab/Cargo.toml > sdk-build/sdk/examples/wall-jump/Cargo.toml
           sed -i 's/members = \[/members = ["examples\/wall-jump", /' sdk-build/sdk/Cargo.toml
@@ -53,11 +67,11 @@ jobs:
           export WP2_ICON="$PWD/target/wall-jump.wp2icon"
           (cd sdk && cargo build --release -p wall-jump)
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/wall-jump target/wall-jump.bin
-          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 12 --output target/wall-jump.wp2app
+          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 13 --output target/wall-jump.wp2app
           uv run --locked wp2apps info target/wall-jump.wp2app
           test -s target/wall-jump.wp2app
       - uses: actions/upload-artifact@v4
         with:
-          name: Wall-Jump-CMF-v12
+          name: Wall-Jump-CMF-v13
           path: sdk-build/target/wall-jump.wp2app
           if-no-files-found: error
