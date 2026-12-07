@@ -61,11 +61,11 @@ jobs:
           export WP2_ICON="$PWD/target/noomi-gym.wp2icon"
           (cd sdk && cargo build --release -p noomi-gym)
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/noomi-gym target/noomi-gym.bin
-          uv run --locked wp2apps pack target/noomi-gym.bin --elf sdk/target/thumbv7em-none-eabi/release/noomi-gym --name noomi-gym --version 1 --output target/noomi-gym.wp2app
+          uv run --locked wp2apps pack target/noomi-gym.bin --elf sdk/target/thumbv7em-none-eabi/release/noomi-gym --name noomi-gym --version 2 --output target/noomi-gym.wp2app
           uv run --locked wp2apps info target/noomi-gym.wp2app
           test -s target/noomi-gym.wp2app
       - uses: actions/upload-artifact@v4
         with:
-          name: Noomi-Gym-CMF-v1
+          name: Noomi-Gym-CMF-v2
           path: sdk-build/target/noomi-gym.wp2app
           if-no-files-found: error
