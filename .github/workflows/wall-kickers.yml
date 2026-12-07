@@ -48,15 +48,16 @@ jobs:
           import base64,pathlib
           pathlib.Path('target/icon.png').write_bytes(base64.b64decode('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',validate=True))
           PY
+          uv run --locked python -c "from PIL import Image; import struct; p='target/icon.png'; im=Image.open(p).convert('RGBA'); im.save(p,format='PNG',interlace=0); d=open(p,'rb').read(); assert d[24]==8 and d[25]==6 and d[28]==0 and im.size==(96,96)"
           uv run --locked python -m wp2apps.icon target/icon.png target/wall-jump.wp2icon
           export WP2_ICON="$PWD/target/wall-jump.wp2icon"
           (cd sdk && cargo build --release -p wall-jump)
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/wall-jump target/wall-jump.bin
-          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 5 --output target/wall-jump.wp2app
+          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 6 --output target/wall-jump.wp2app
           uv run --locked wp2apps info target/wall-jump.wp2app
           test -s target/wall-jump.wp2app
       - uses: actions/upload-artifact@v4
         with:
-          name: Wall-Jump-CMF-v5
+          name: Wall-Jump-CMF-v6
           path: sdk-build/target/wall-jump.wp2app
           if-no-files-found: error
