@@ -23,7 +23,51 @@ impl Line{fn new()->Self{Self{b:[0;64],n:0}} fn s(&self)->&str{core::str::from_u
 impl Write for Line{fn write_str(&mut self,s:&str)->core::fmt::Result{if self.n+s.len()>64{return Err(core::fmt::Error)}self.b[self.n..self.n+s.len()].copy_from_slice(s.as_bytes());self.n+=s.len();Ok(())}}
 fn txt(a:&Api,y:i16,s:&str,c:u16){a.text(233-8*s.chars().count() as i16,y,s,c)}
 fn number(a:&Api,y:i16,s:&str,n:u32){let mut b=Line::new();let _=write!(b,"{} {}",s,n);txt(a,y,b.s(),W)}
-fn rect(a:&Api,x:i32,y:i32,w:u16,h:u16,c:u16){if x<466&&x+w as i32>0&&y<466&&y+h as i32>0{a.rect(x as i16,y as i16,w,h,c)}}
+// Compose gameplay off-screen using an indexed RGB565 surface. No heap, no large stack buffers.
+const RW:usize=192;
+const RH:usize=192;
+const OUT_W:usize=466;
+const BAND:usize=4;
+static mut FRAME:[u8;RW*RH]=[0;RW*RH];
+static mut COLORS:[u16;256]=[0;256];
+static mut OUTPUT:[u16;OUT_W*BAND]=[0;OUT_W*BAND];
+static mut COLOR_N:usize=0;
+static mut COMPOSING:bool=false;
+fn begin_frame(){unsafe{COMPOSING=true;COLOR_N=0;}}
+fn rect(a:&Api,x:i32,y:i32,w:u16,h:u16,c:u16){
+ let l=x.max(0).min(466);let r=(x+w as i32).max(0).min(466);
+ let top=y.max(0).min(466);let bottom=(y+h as i32).max(0).min(466);
+ if l>=r||top>=bottom{return}
+ unsafe{
+ if !COMPOSING{a.rect(l as i16,top as i16,(r-l)as u16,(bottom-top)as u16,c);return}
+ let colors=core::ptr::addr_of_mut!(COLORS).cast::<u16>();
+ let mut ci=0usize;while ci<COLOR_N&&*colors.add(ci)!=c{ci+=1;}
+ if ci==COLOR_N{if ci<256{*colors.add(ci)=c;COLOR_N+=1;}else{ci=0;}}
+ let x0=(l as usize*RW)/466;let x1=((r as usize*RW+465)/466).min(RW);
+ let y0=(top as usize*RH)/466;let y1=((bottom as usize*RH+465)/466).min(RH);
+ let f=core::ptr::addr_of_mut!(FRAME).cast::<u8>();
+ for yy in y0..y1{core::ptr::write_bytes(f.add(yy*RW+x0),ci as u8,x1-x0);}
+ }
+}
+fn present_frame(a:&Api){
+ unsafe{
+ COMPOSING=false;
+ let f=core::ptr::addr_of!(FRAME).cast::<u8>();
+ let palette=core::ptr::addr_of!(COLORS).cast::<u16>();
+ let out=core::ptr::addr_of_mut!(OUTPUT).cast::<u16>();
+ let mut y=0usize;
+ while y<466{
+ let count=BAND.min(466-y);
+ for row in 0..count{
+ let src=f.add(((y+row)*RH/466)*RW);
+ for x in 0..OUT_W{*out.add(row*OUT_W+x)=*palette.add(*src.add(x*RW/466)as usize);}
+ }
+ let pix=core::slice::from_raw_parts(out,count*OUT_W);
+ let _=a.pixels(pix,0,y as i16,OUT_W as u16,count as u16);
+ y+=count;
+ }
+ }
+}
 fn mix(mut n:u32)->u32{n^=n>>16;n=n.wrapping_mul(0x7feb352d);n^=n>>15;n=n.wrapping_mul(0x846ca68b);n^(n>>16)}
 fn btn(a:&Api,y:i16,s:&str,c:u16){a.rect(107,y,252,40,c);txt(a,y+12,s,K)}
 #[derive(Clone,Copy)]
@@ -159,13 +203,13 @@ fn actor(a:&Api,x:i32,y:i32,s:usize,d:i32,t:u32,spin:i32,wall:i32){
  rect(a,x+xx,y+yy,2,2,sprite_color(base,v));}}
  }
 }
-fn draw(a:&Api,s:&Save,g:&Run){backdrop(a,s,g.cam);
+fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g.cam);
  let lo=(g.cam-210).max(0)/SPACING;let hi=(g.cam+390)/SPACING+1;
  for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
  if g.wall==0{for j in 1..4{let xx=g.x-g.vx*j;let yy=330-(g.h-g.cam)+g.vy*j;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
  if g.safe==0||g.t%4<2{actor(a,g.x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
- if g.cam==0&&g.peak<45{txt(a,393,"Нажми для прыжка",W);}
- big_score(a,g.score());if g.checkpoint>g.continued{txt(a,75,"ЧЕКПОИНТ",0xffe0);}
+ big_score(a,g.score());present_frame(a);
+ if g.cam==0&&g.peak<45{txt(a,393,"Нажми для прыжка",W);}if g.checkpoint>g.continued{txt(a,75,"ЧЕКПОИНТ",0xffe0);}
  a.show();
 }
 fn menu(a:&Api,s:&Save){backdrop(a,s,0);txt(a,58,"WALL JUMP",W);actor(a,233,132,s.skin,1,0,0,0);number(a,175,"Рекорд",s.best);number(a,197,"Монеты",s.cash);btn(a,229,"ИГРАТЬ",GOLD);btn(a,277,"СКИНЫ",0x9e7f);btn(a,325,"КАРТЫ",0x7ef0);txt(a,383,"Нажми - прыгай",W);a.show()}
@@ -176,19 +220,19 @@ fn shop(a:&Api,s:&Save,skin:bool,i:usize){backdrop(a,s,0);txt(a,55,if skin{"СК
  if selected{btn(a,287,"ВЫБРАН",0x7ef0)}else if unlocked{btn(a,287,"ВЫБРАТЬ",GOLD)}else{let mut l=Line::new();let _=write!(l,"КУПИТЬ {}",if skin{5+i*3}else{10+i*5});btn(a,287,l.s(),GOLD)}
  btn(a,338,"НАЗАД",0xbdf7);a.show()}
 fn end(a:&Api,s:&Save,g:&Run){backdrop(a,s,g.cam);txt(a,95,"ИГРА ОКОНЧЕНА",W);number(a,135,"Высота",g.score());number(a,163,"Рекорд",s.best);number(a,191,"Монеты +",g.coins);btn(a,224,"ЕЩЁ РАЗ",GOLD);if g.checkpoint>g.continued{btn(a,272,"ЧЕКПОИНТ",0x7ef0);}btn(a,320,"МЕНЮ",0xbdf7);a.show()}
-fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut idx=0usize;let mut g=Run::new(a.now(),s.map);let mut next=a.now();a.keep_screen_on(true);menu(a,&s);
+fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut idx=0usize;let mut g=Run::new(a.now(),s.map);let mut next=a.now();let mut render_at=next; a.keep_screen_on(true);menu(a,&s);
  loop{let wait=if mode==1{(next.wrapping_sub(a.now())as i32).max(0)as u32}else{u32::MAX};if let Some(e)=a.event(wait){match e.kind{
  BUTTON=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0;},
  PAUSE=>{if mode==1{g.release();}loop{match a.event(u32::MAX).map(|v|v.kind){Some(RESUME)=>break,Some(BUTTON)=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0},_=>{}}}next=a.now();if mode==1{draw(a,&s,&g)}else if mode==0{menu(a,&s)}else if mode==4{end(a,&s,&g)}else{shop(a,&s,mode==2,idx)}},
  CROWN if mode==2||mode==3=>{let n=if mode==2{SKIN_COUNT}else{10};idx=(idx as i32+e.delta.signum()as i32).rem_euclid(n as i32)as usize;shop(a,&s,mode==2,idx)},
  TOUCH_UP if mode==1=>g.release(),
  TOUCH_DOWN=>{let y=e.y;match mode{
- 0=>{if (229..269).contains(&y){g=Run::new(a.now(),s.map);mode=1;next=a.now();}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
+ 0=>{if (229..269).contains(&y){g=Run::new(a.now(),s.map);mode=1;next=a.now();render_at=next;}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
  1=>g.jump(),
  2|3=>{let is_skin=mode==2;let n=if is_skin{SKIN_COUNT}else{10};if (235..280).contains(&y){idx=(idx+if e.x<233{n-1}else{1})%n;}else if (287..327).contains(&y){if is_skin{s.skin=idx;s.save(a);}else{let bit=1u32<<idx;let price=(10+idx*5)as u32;let owned=s.maps&bit!=0;if owned||s.cash>=price{if !owned{s.cash-=price;}s.maps|=bit;s.map=idx;s.save(a);}}}else if (338..378).contains(&y){mode=0;menu(a,&s);continue}shop(a,&s,is_skin,idx);},
- 4=>{if (224..264).contains(&y){g=Run::new(a.now(),s.map);next=a.now();mode=1;}else if (272..312).contains(&y)&&g.revive(){g.coins=0;next=a.now();mode=1;}else if (320..360).contains(&y){mode=0;menu(a,&s);}},_=>{}
+ 4=>{if (224..264).contains(&y){g=Run::new(a.now(),s.map);next=a.now();render_at=next;mode=1;}else if (272..312).contains(&y)&&g.revive(){g.coins=0;next=a.now();render_at=next;mode=1;}else if (320..360).contains(&y){mode=0;menu(a,&s);}},_=>{}
  }},_=>{}}}
- if mode==1&&(a.now().wrapping_sub(next)as i32)>=0{let mut steps=0;while (a.now().wrapping_sub(next)as i32)>=0&&steps<4&&!g.dead{g.step();next=next.wrapping_add(25);steps+=1;}if g.dead{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());s.save(a);mode=4;end(a,&s,&g);}else{draw(a,&s,&g);}if steps==4&&(a.now().wrapping_sub(next)as i32)>=0{next=a.now().wrapping_add(25);}}
+ if mode==1&&(a.now().wrapping_sub(next)as i32)>=0{let mut steps=0;while (a.now().wrapping_sub(next)as i32)>=0&&steps<4&&!g.dead{g.step();next=next.wrapping_add(25);steps+=1;}if g.dead{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());s.save(a);mode=4;end(a,&s,&g);}else if (a.now().wrapping_sub(render_at)as i32)>=0{draw(a,&s,&g);render_at=a.now().wrapping_add(40);}if steps==4&&(a.now().wrapping_sub(next)as i32)>=0{next=a.now().wrapping_add(25);}}
  }
 }
 }
