@@ -65,11 +65,11 @@ struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,flip:bool,hold:bool,cam:i32,peak:i
 impl Run{
  fn new(seed:u32)->Self{Self{x:125,h:0,vx:0,vy:0,wall:1,flip:false,hold:false,cam:0,peak:0,seed,coins:0,last:-1,t:0,dead:false}}
  fn jump(&mut self){self.hold=true;if self.wall!=0{self.vx=self.wall*18;self.vy=21;self.wall=0;self.flip=true;}else if self.flip{self.vx=-self.vx;self.vy=19;self.flip=false;}}
- fn release(&mut self){self.hold=false;if self.vy>12{self.vy=12}}
+ fn release(&mut self){self.hold=false;if self.vy>17{self.vy=17}}
  fn tile(&self,row:i32,side:i32)->u32{if row<2||row%3==0{return 0}let q=mix(self.seed^(row as u32).wrapping_mul(973733));if (q&1==0)==(side==1){if q%7==0&&row>6{2}else if q%4==0||row>18{1}else{0}}else{0}}
  fn coin(&self,row:i32)->i32{145+(mix(self.seed^(row as u32).wrapping_mul(137))%176)as i32}
  fn step(&mut self){if self.dead{return}self.t=self.t.wrapping_add(1);
-  if self.wall==0{self.x+=self.vx;self.h+=self.vy;self.vy-=if self.hold&&self.vy>0{1}else{2};
+  if self.wall==0{self.x+=self.vx;self.h+=self.vy;self.vy-=if self.vy>0{1}else{2};
    let side=if self.x<=125{1}else if self.x>=341{-1}else{0};
    if side!=0{self.x=if side==1{125}else{341};let tile=self.tile(self.h.max(0)/100,side);if tile==1{self.dead=true;}else if tile==2{self.vx=side*12;}else{self.wall=side;self.vx=0;self.vy=0;self.flip=false;}}
   }else if self.h>0{self.h-=2;let tile=self.tile(self.h/100,self.wall);if tile==1{self.dead=true;}else if tile==2{self.vx=self.wall*12;self.wall=0;self.vy=-4;}}
@@ -112,10 +112,10 @@ fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut id
  CROWN if mode==2||mode==3=>{let n=if mode==2{24}else{10};idx=(idx as i32+e.delta.signum()as i32).rem_euclid(n)as usize;shop(a,&s,mode==2,idx)},
  TOUCH_UP if mode==1=>g.release(),
  TOUCH_DOWN=>{let y=e.y;match mode{
- 0=>{if (229..269).contains(&y){g=Run::new(a.now());g.jump();g.release();mode=1;next=a.now();}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
+ 0=>{if (229..269).contains(&y){g=Run::new(a.now());mode=1;next=a.now();}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
  1=>g.jump(),
  2|3=>{let is_skin=mode==2;let n=if is_skin{24}else{10};if (235..280).contains(&y){idx=(idx+if e.x<233{n-1}else{1})%n;}else if (287..327).contains(&y){let bit=1u32<<idx;let price=if is_skin{5+idx*3}else{10+idx*5}as u32;let owned=if is_skin{s.skins&bit!=0}else{s.maps&bit!=0};if owned||s.cash>=price{if !owned{s.cash-=price;}if is_skin{s.skins|=bit;s.skin=idx;}else{s.maps|=bit;s.map=idx;}s.save(a);}}else if (338..378).contains(&y){mode=0;menu(a,&s);continue}shop(a,&s,is_skin,idx);},
- 4=>{if (241..281).contains(&y){g=Run::new(a.now());g.jump();g.release();next=a.now();mode=1;}else if (294..334).contains(&y){mode=0;menu(a,&s);}},_=>{}
+ 4=>{if (241..281).contains(&y){g=Run::new(a.now());next=a.now();mode=1;}else if (294..334).contains(&y){mode=0;menu(a,&s);}},_=>{}
  }},_=>{}}}
  if mode==1&&(a.now().wrapping_sub(next)as i32)>=0{g.step();if g.dead{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());s.save(a);mode=4;end(a,&s,&g);}else{draw(a,&s,&g);}next=a.now().wrapping_add(25);}
  }
