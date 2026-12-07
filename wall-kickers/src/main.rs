@@ -67,7 +67,7 @@ fn present_frame(a:&Api){
  for sy in first..=last{let src=f.add(sy*RW);for x in 0..RW{hash=(hash^(*palette.add(*src.add(x)as usize)as u32)).wrapping_mul(16777619);}}
  let hp=core::ptr::addr_of_mut!(HASHES).cast::<u32>().add(y/BAND);
  // HUD is drawn outside the surface, so refresh these bands regardless.
- if VALID&&(y+count<=102||(y>=126&&y+count<=378))&&*hp==hash{y+=count;continue}
+ if VALID&&*hp==hash{y+=count;continue}
  *hp=hash;
  for row in 0..count{
  let sy=(y+row)*RH/466;
@@ -77,7 +77,7 @@ fn present_frame(a:&Api){
  for x in 0..RW{let c=*palette.add(*src.add(x)as usize);let l=(x*466+RW-1)/RW;let r=((x+1)*466+RW-1)/RW;for xx in l..r{*dst.add(xx)=c;}}}
  }
  let pix=core::slice::from_raw_parts(out,count*OUT_W);
- let _=a.pixels(pix,0,y as i16,OUT_W as u16,count as u16);
+ if a.pixels(pix,0,y as i16,OUT_W as u16,count as u16)<0{*hp=hash^0xffffffff;}
  y+=count;
  }
  VALID=true;
@@ -89,11 +89,19 @@ fn checker(a:&Api){invalidate();a.rect(0,0,466,466,0x04b7);for y in 0..8{for x i
 fn menu_title(a:&Api,y:i16,s:&str){txt(a,y+3,s,0x0027);txt(a,y,s,W)}
 fn card(a:&Api,x:i16,y:i16,w:u16,h:u16,selected:bool){a.rect(x-3,y-3,w+6,h+6,if selected{W}else{0x0350});a.rect(x,y,w,h,0x032e);}
 #[derive(Clone,Copy)]
-struct Save{cash:u32,best:u32,skins:u32,maps:u32,skin:usize,map:usize}
+struct Save{cash:u32,best:u32,skins:u32,maps:u32,skin:usize,map:usize,runs:u32,total:u32,earned:u32,flags:u8}
 impl Save{
- fn new()->Self{Self{cash:0,best:0,skins:1,maps:1,skin:0,map:0}}
- fn load(a:&Api)->Self{let mut b=[0;22];let mut s=Self::new();if a.load(&mut b)==22&& (&b[..4]==b"WJ01"|| &b[..4]==b"WJ02"){let r=|i:usize|u32::from_le_bytes([b[i],b[i+1],b[i+2],b[i+3]]);s.cash=r(4);s.best=if &b[..4]==b"WJ02"{r(8)}else{0};s.skins=r(12)|1;s.maps=r(16)|1;s.skin=(b[20] as usize).min(SKIN_COUNT-1);s.map=(b[21] as usize).min(9);if s.maps&(1<<s.map)==0{s.map=0}}s}
- fn save(&self,a:&Api){let mut b=[0;22];b[..4].copy_from_slice(b"WJ02");for(i,n)in [self.cash,self.best,self.skins,self.maps].iter().enumerate(){b[4+4*i..8+4*i].copy_from_slice(&n.to_le_bytes())}b[20]=self.skin as u8;b[21]=self.map as u8;let _=a.save(&b);}
+ fn new()->Self{Self{cash:0,best:0,skins:1,maps:1,skin:0,map:0,runs:0,total:0,earned:0,flags:1}}
+ fn load(a:&Api)->Self{let mut b=[0;35];let mut s=Self::new();let n=a.load(&mut b);
+ if n>=22&&(&b[..4]==b"WJ01"|| &b[..4]==b"WJ02"|| &b[..4]==b"WJ03"){
+ let r=|i:usize|u32::from_le_bytes([b[i],b[i+1],b[i+2],b[i+3]]);
+ s.cash=r(4);s.best=if &b[..4]==b"WJ01"{0}else{r(8)};s.skins=r(12)|1;s.maps=r(16)|1;s.skin=(b[20]as usize).min(SKIN_COUNT-1);s.map=(b[21]as usize).min(9);if s.maps&(1<<s.map)==0{s.map=0}
+ if n>=35&& &b[..4]==b"WJ03"{s.runs=r(22);s.total=r(26);s.earned=r(30);s.flags=b[34]&7;}
+ }s}
+ fn save(&self,a:&Api){let mut b=[0;35];b[..4].copy_from_slice(b"WJ03");for(i,n)in [self.cash,self.best,self.skins,self.maps].iter().enumerate(){b[4+i*4..8+i*4].copy_from_slice(&n.to_le_bytes());}b[20]=self.skin as u8;b[21]=self.map as u8;
+ for(i,n)in [self.runs,self.total,self.earned].iter().enumerate(){b[22+i*4..26+i*4].copy_from_slice(&n.to_le_bytes());}b[34]=self.flags;let _=a.save(&b);}
+ fn settle(&mut self,a:&Api,g:&mut Run){self.cash=self.cash.saturating_add(g.coins);self.earned=self.earned.saturating_add(g.coins);self.total=self.total.saturating_add(g.score().saturating_sub(g.banked_score));g.banked_score=g.score();self.best=self.best.max(g.score());g.coins=0;self.save(a);}
+
 }
 // Fixed 60 Hz simulation, velocities are Q8 pixels per tick. Hazard clock retains 40 Hz timing.
 fn advance_clock(deadline:u32,phase:&mut u32)->u32{*phase+=2;let dt=if *phase>=3{*phase-=3;17}else{16};deadline.wrapping_add(dt)}
@@ -103,9 +111,9 @@ const BODY_HALF:i32=15;
 const NORMAL:u32=0; const SPIKES:u32=1; const ELECTRIC:u32=2;
 const SPRING:u32=3; const CRUMBLE:u32=4; const MOVING:u32=5; const SAW:u32=6; const ROTATING:u32=7; const BALL:u32=8; const BELT:u32=9;
 struct Pole{x:i32,lo:i32,hi:i32,kind:u32}
-struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32,last_scored:i32,fx:i32,fy:i32,sub:u32}
+struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32,last_scored:i32,fx:i32,fy:i32,sub:u32,shield:bool,pickup:i32,banked_score:u32,fps:u32,coin_flash:i32,jump_fx:i32}
 impl Run{
- fn new(seed:u32,map:usize)->Self{let mut g=Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0,last_scored:0,fx:0,fy:0,sub:0};let p=g.pole(0);g.wall=g.side(0);g.x=p.x+g.wall*(WALL_HALF+BODY_HALF);g}
+ fn new(seed:u32,map:usize)->Self{let mut g=Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0,last_scored:0,fx:0,fy:0,sub:0,shield:false,pickup:0,banked_score:0,fps:0,coin_flash:0,jump_fx:0};let p=g.pole(0);g.wall=g.side(0);g.x=p.x+g.wall*(WALL_HALF+BODY_HALF);g}
  fn side(&self,i:i32)->i32{if (i as u32^self.seed)&1==0{1}else{-1}}
  fn pole(&self,i:i32)->Pole{
  let q=mix(self.seed^(i as u32).wrapping_mul(973733)^(self.map as u32).wrapping_mul(7919));
@@ -121,8 +129,8 @@ impl Run{
  }
  fn gone(&self,i:i32)->bool{self.broken.contains(&i)}
  fn break_wall(&mut self,i:i32){self.broken[self.break_at]=i;self.break_at=(self.break_at+1)%8;}
- fn launch(&mut self,dir:i32,boost:bool){self.vx=dir*if boost{2219}else{1792};self.vy=if boost{3925}else{3328};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;}
- fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.vx=d*1877;self.vy=1450;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;}else{self.buffer=6;}}
+ fn launch(&mut self,dir:i32,boost:bool){self.vx=dir*if boost{2219}else{1792};self.vy=if boost{3925}else{3328};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;self.jump_fx=10;}
+ fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.vx=d*1877;self.vy=1450;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
  fn release(&mut self){self.hold=false;if self.vy>2670&&self.age<8&&self.spin==0{self.vy=2670}}
  fn coin(&self,row:i32)->i32{175+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
  fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<40}
@@ -139,8 +147,9 @@ impl Run{
  (p.kind==ROTATING&&dx<36&&self.h>p.lo+4&&self.h<p.hi-4&&(self.x-p.x).signum()==self.rot_side(i))||
  (p.kind==BALL&&{let(x,y)=self.ball(p,i);let dx=self.x-x;let dy=self.h-y;dx.abs()<29&&dy.abs()<29&&dx*dx+dy*dy<29*29})
  }
+ fn take_hit(&mut self){if self.safe>0{return}if self.shield{self.shield=false;self.safe=75;}else{self.dead=true;}}
  fn revive(&mut self)->bool{if self.checkpoint<=self.continued{return false}let i=self.checkpoint;let p=self.pole(i);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.h=p.hi-48;self.wall=dir;self.grip=i;self.cam=(self.h-96).max(0);self.vx=0;self.vy=0;self.spin=0;self.flip=false;self.dead=false;self.safe=48;self.fx=0;self.fy=0;self.continued=i;self.buffer=0;self.slide=0;self.hold=false;true}
- fn step(&mut self){if self.dead{return}self.sub+=2;if self.sub>=3{self.sub-=3;self.t=self.t.wrapping_add(1);}self.age=self.age.saturating_add(1);if self.safe>0{self.safe-=1}
+ fn step(&mut self){if self.dead{return}self.sub+=2;if self.sub>=3{self.sub-=3;self.t=self.t.wrapping_add(1);}self.age=self.age.saturating_add(1);if self.safe>0{self.safe-=1}if self.coin_flash>0{self.coin_flash-=1}if self.jump_fx>0{self.jump_fx-=1}
  if self.spin>0{self.spin+=1;if self.spin>18{self.spin=0}}
  if self.wall!=0{
  let p=self.pole(self.grip);self.x=p.x+self.wall*(WALL_HALF+BODY_HALF);
@@ -151,24 +160,25 @@ impl Run{
  let ox=self.x;let oh=self.h;self.fx+=self.vx;self.fy+=self.vy;self.x+=self.fx/256;self.h+=self.fy/256;self.fx%=256;self.fy%=256;
  self.vy=(self.vy-114).max(-3925);let dx=self.x-ox;
  let row=self.h.max(0)/SPACING;
- let mut hit=-1;let mut edge=0;let mut dist=i32::MAX;
+ let mut hit=-1;let mut edge=0;let mut hit_h=0;let mut dist=i32::MAX;
  if dx!=0{let right=dx>0;for i in (row-2).max(0)..=row+3{
  if self.gone(i){continue}let p=self.pole(i);let ex=p.x+if right{-(WALL_HALF+BODY_HALF)}else{WALL_HALF+BODY_HALF};
  let delta=ex-ox;
  if (right&&delta>=0&&ex<=self.x)||(!right&&delta<=0&&ex>=self.x){
  let cross=oh+(self.h-oh)*delta/dx;
- if cross>=p.lo-4&&cross<=p.hi+4&&delta.abs()<dist{dist=delta.abs();hit=i;edge=ex;}
+ if cross>=p.lo-4&&cross<=p.hi+4&&delta.abs()<dist{dist=delta.abs();hit=i;edge=ex;hit_h=cross;}
  }}}
- if hit>=0{let p=self.pole(hit);self.x=edge;self.fx=0;self.fy=0;let dir=if self.vx>0{-1}else{1};if self.hurt(&p,hit){self.dead=true;}else{if hit>self.last_scored{self.last_scored=hit;self.shown_score=self.shown_score.saturating_add(1);self.score_flash=18;}if p.kind==SPRING{self.launch(dir,true);}else{self.wall=dir;self.grip=hit;self.vx=0;self.vy=0;self.flip=false;self.spin=0;self.slide=0;self.age=0;
+ if hit>=0{let p=self.pole(hit);self.x=edge;self.h=hit_h;self.fx=0;self.fy=0;let dir=if self.vx>0{-1}else{1};if self.hurt(&p,hit){self.take_hit();}if !self.dead{if hit>self.last_scored{self.last_scored=hit;self.shown_score=self.shown_score.saturating_add(1);self.score_flash=18;}if p.kind==SPRING{self.launch(dir,true);}else{self.wall=dir;self.grip=hit;self.vx=0;self.vy=0;self.flip=false;self.spin=0;self.slide=0;self.age=0;
  if hit%6==0&&hit>self.checkpoint{self.checkpoint=hit;}
  if self.buffer>0{self.launch(dir,false);}
  }}}
  }
- let row=self.h.max(0)/SPACING;for i in (row-1).max(0)..=row+2{if !self.gone(i)&&self.hurt(&self.pole(i),i){self.dead=true}}
- if self.buffer>0{self.buffer-=1;}
+ let row=self.h.max(0)/SPACING;for i in (row-1).max(0)..=row+2{if !self.gone(i)&&self.hurt(&self.pole(i),i){self.take_hit();}}
+ if self.buffer>0{if self.flip&&self.age>=4&&self.wall==0&&self.hold{self.jump();}else{self.buffer-=1;}}
  self.peak=self.peak.max(self.h);if self.score_flash>0{self.score_flash-=1;}let target=(self.h-90).max(0);if target>self.cam{self.cam+=(target-self.cam+5)/6}
- if row>0&&row>self.last&&(self.h-row*SPACING-45).abs()<19&&(self.x-self.coin(row)).abs()<20{self.coins+=1;self.last=row;}
- if self.h<self.cam-118||self.h< -65||self.x<25||self.x>441{self.dead=true}
+ if row>0&&row>self.last&&(self.h-row*SPACING-45).abs()<19&&(self.x-self.coin(row)).abs()<20{self.coins=self.coins.saturating_add(1);self.last=row;self.coin_flash=20;}
+ if row>=9&&row%9==0&&row>self.pickup&&(self.h-row*SPACING-76).abs()<24&&(self.x-233).abs()<24{self.shield=true;self.pickup=row;self.coin_flash=20;}
+ if self.h<self.cam-145||self.h< -65||self.x<25||self.x>441{self.dead=true}
  }
  fn score(&self)->u32{self.shown_score}
 }
@@ -230,7 +240,7 @@ fn pole_draw(a:&Api,g:&Run,p:&Pole,i:i32){if g.gone(i){return}let y=330-(p.hi-g.
  let bright=blend(c,W,12);let dark=blend(c,0x18a3,18);
  rect(a,p.x-9,y,18,h,0x3183);rect(a,p.x-6,y+3,12,h-6,c);rect(a,p.x-6,y+4,3,h-8,bright);rect(a,p.x-9,y,18,4,bright);rect(a,p.x-9,y+h as i32-4,18,4,dark);rect(a,p.x+4,y+4,2,h-8,dark);
  for k in 0..h/13{let yy=y+5+k as i32*13;rect(a,p.x-6,yy,12,2,dark);
- if p.kind==NORMAL{let bx=p.x+if k%2==0{-1}else{3};rect(a,bx,yy+2,2,9,dark);rect(a,p.x-6,yy+2,8,3,bright);rect(a,p.x-5,yy+6,5,3,blend(c,dark,7));}
+ if p.kind==NORMAL{let bx=p.x+if k%2==0{-1}else{3};rect(a,bx,yy+2,2,9,dark);rect(a,p.x-6,yy+2,8,3,bright);rect(a,p.x-5,yy+6,5,3,blend(c,dark,7));if g.map==0||g.map==8{rect(a,p.x-7,yy+1,7,3,0x45c5);}else if g.map==2{rect(a,p.x-6,yy+2,10,2,W);}else if g.map==9{rect(a,p.x-5,yy+2,10,2,0x07ff);}}
  if p.kind==BELT{let f=((g.t/2+k as u32)%3)as i32;rect(a,p.x-4,yy+3+f,8,2,bright);rect(a,p.x-2,yy+1+f,4,2,W);}
 if p.kind==SPRING{rect(a,p.x-4,yy-6,8,3,W);rect(a,p.x-2,yy-9,4,3,W)}if p.kind==CRUMBLE{rect(a,p.x-3,yy-12,2,12,dark);rect(a,p.x+2,yy,2,9,dark);}}
  if p.kind==SPIKES{for j in 0..3{for k in 0..6{let w=12-k*2;rect(a,p.x+9,y+4+j*13+k*2,w as u16,2,0xe71c);rect(a,p.x-9-w,y+4+j*13+k*2,w as u16,2,0xe71c);}}}
@@ -269,40 +279,85 @@ fn actor(a:&Api,x:i32,y:i32,s:usize,d:i32,t:u32,spin:i32,wall:i32){
 }
 fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g.cam,g.seed);
  let lo=(g.cam-210).max(0)/SPACING;let hi=(g.cam+390)/SPACING+1;
- for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
- if g.wall==0{for j in 1..4{let xx=g.x-g.vx*j/170;let yy=330-(g.h-g.cam)+g.vy*j/170;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
+ for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>=9&&i%9==0&&i>g.pickup{let y=330-(i*SPACING+76-g.cam);rect(a,223,y-12,20,22,0x18c7);rect(a,226,y-9,14,15,0x07ff);rect(a,230,y-5,6,7,W);rect(a,230,y+6,6,4,0x07ff);}if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
+ if s.flags&1!=0&&g.wall==0{for j in 1..4{let xx=g.x-g.vx*j/170;let yy=330-(g.h-g.cam)+g.vy*j/170;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
  if g.safe==0||g.t%4<2{actor(a,g.x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
+ if g.shield{let y=330-(g.h-g.cam);for j in 0..8{let dx=[0,20,28,20,0,-20,-28,-20][j];let dy=[-28,-20,0,20,28,20,0,-20][j];rect(a,g.x+dx-2,y+dy-2,5,5,0x07ff);}}
+ if s.flags&1!=0&&g.jump_fx>0{let y=330-(g.h-g.cam);let dir=if g.vx>=0{1}else{-1};for j in 0..3{rect(a,g.x-dir*(24+j*8),y+5+j*4,5,4,0xffdf);}}
  big_score(a,g.score());if g.score_flash>0{rect(a,210,72,46,3,GOLD);}
  // Coins are part of the same composed frame, including the glyphs.
- rect(a,282,78,97,26,0x18c7);rect(a,285,81,91,20,0x3186);rect(a,289,84,12,14,GOLD);rect(a,292,86,3,9,W);
+ rect(a,282,78,97,26,0x18c7);rect(a,285,81,91,20,if g.coin_flash>0{0x8260}else{0x3186});rect(a,289,84,12,14,GOLD);rect(a,292,86,3,9,W);
  let mut n=g.coins.min(999999);let mut ds=[0usize;6];let mut len=0;loop{ds[len]=(n%10)as usize;len+=1;n/=10;if n==0||len==6{break}}
  for i in 0..len{let bits=NUM[ds[len-1-i]];for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,307+i as i32*11+xx*3,83+yy*3,3,3,W);}}}}
- present_frame(a);
- if g.score()==0&&g.wall!=0&&g.grip==0{txt(a,393,"Нажми для прыжка",W);}if g.checkpoint>g.continued{txt(a,104,"ЧЕКПОИНТ",0xffe0);}
- a.show();
+ // Pause and all indicators are composited: no text erased between frame updates.
+ rect(a,104,78,36,30,0x18c7);rect(a,112,85,6,16,W);rect(a,125,85,6,16,W);
+ if g.checkpoint>g.continued{rect(a,223,83,20,20,0x18c7);rect(a,228,86,3,14,W);rect(a,231,86,9,8,GOLD);}
+ if g.score()==0&&g.wall!=0&&g.grip==0{rect(a,158,382,150,25,0x18c7);pixtext(a,233,388,"TAP TO JUMP",3,W);}
+ if s.flags&2!=0{rect(a,187,113,92,20,0x18c7);let mut l=Line::new();let _=write!(l,"{} FPS",g.fps);pixtext(a,233,117,l.s(),2,W);}
+ present_frame(a);a.show();
 }
-fn menu(a:&Api,s:&Save){checker(a);menu_title(a,49,"WALL KICKERS");card(a,173,85,120,84,true);actor(a,233,126,s.skin,1,0,0,0);number(a,177,"Рекорд",s.best);number(a,199,"Монеты",s.cash);btn(a,229,"ИГРАТЬ",GOLD);btn(a,277,"ПЕРСОНАЖИ",0x9e7f);btn(a,325,"ЛОКАЦИИ",0x7ef0);txt(a,383,"Нажми - прыгай",W);a.show()}
+fn glyph(c:u8)->[u8;7]{match c{
+ b'A'=>[14,17,17,31,17,17,17],b'C'=>[14,17,16,16,16,17,14],b'E'=>[31,16,16,30,16,16,31],b'F'=>[31,16,16,30,16,16,16],b'I'=>[31,4,4,4,4,4,31],b'J'=>[7,2,2,2,18,18,12],b'K'=>[17,18,20,24,20,18,17],b'L'=>[16,16,16,16,16,16,31],b'M'=>[17,27,21,21,17,17,17],b'O'=>[14,17,17,17,17,17,14],b'P'=>[30,17,17,30,16,16,16],b'R'=>[30,17,17,30,20,18,17],b'S'=>[15,16,16,14,1,1,30],b'T'=>[31,4,4,4,4,4,4],b'U'=>[17,17,17,17,17,17,14],b'W'=>[17,17,17,21,21,27,17],b'0'=>[14,17,19,21,25,17,14],b'1'=>[4,12,4,4,4,4,14],b'2'=>[14,17,1,2,4,8,31],b'3'=>[30,1,1,14,1,1,30],b'4'=>[2,6,10,18,31,2,2],b'5'=>[31,16,16,30,1,1,30],b'6'=>[14,16,16,30,17,17,14],b'7'=>[31,1,2,4,8,8,8],b'8'=>[14,17,17,14,17,17,14],b'9'=>[14,17,17,15,1,1,14],_=>[0;7]}}
+fn pixtext(a:&Api,cx:i32,y:i32,label:&str,k:i32,color:u16){let x=cx-(label.len()as i32*6-1)*k/2;for(i,c)in label.bytes().enumerate(){for(j,row)in glyph(c).iter().enumerate(){for b in 0..5{if row&(1<<(4-b))!=0{rect(a,x+(i as i32*6+b)*k,y+j as i32*k,k as u16,k as u16,color);}}}}}
+fn title_logo(a:&Api){pixtext(a,233,49,"WALL",6,0x18c7);pixtext(a,233,45,"WALL",6,0xffc0);pixtext(a,233,100,"KICKERS",5,0x18c7);pixtext(a,233,96,"KICKERS",5,W);}
+fn mini_map(a:&Api,x:i32,y:i32,map:usize){let(top,bottom,far,dark,light)=palette(map);for j in 0..8{rect(a,x,y+j*10,138,10,blend(top,bottom,(j*4)as u32));}for j in 0..4{let xx=x+8+j*35;rect(a,xx,y+22+j%2*8,27,51,far);rect(a,xx+4,y+16+j%2*8,19,12,far);}rect(a,x+53,y+9,39,71,dark);rect(a,x+17,y+36,8,44,light);rect(a,x+109,y+12,8,45,light);}
+fn menu(a:&Api,s:&Save){checker(a);title_logo(a);
+ card(a,170,149,126,55,true);actor(a,199,175,s.skin,1,0,0,0);let mut l=Line::new();let _=write!(l,"{}",s.best);a.text(230,162,"BEST",W);a.text(230,181,l.s(),0xffe0);
+ btn(a,221,"ИГРАТЬ",GOLD);btn(a,270,"ПЕРСОНАЖИ",0x9e7f);btn(a,319,"ЛОКАЦИИ",0x7ef0);
+ card(a,146,369,78,35,false);card(a,242,369,78,35,false);a.text(154,379,"СТАТ.",W);a.text(249,379,"НАСТР.",W);a.show();}
 fn shop(a:&Api,s:&Save,skin:bool,i:usize){checker(a);menu_title(a,55,if skin{"ПЕРСОНАЖИ"}else{"ЛОКАЦИИ"});number(a,80,"Монеты",s.cash);
- if skin{card(a,196,129,74,80,true);card(a,120,142,56,56,false);card(a,290,142,56,56,false);actor(a,233,170,i,1,0,0,0);actor(a,148,170,(i+SKIN_COUNT-1)%SKIN_COUNT,1,0,0,0);actor(a,318,170,(i+1)%SKIN_COUNT,1,0,0,0);txt(a,214,SKIN_NAMES[i],W);}else{let(_,bg,mid,edge)=MAPS[i];a.rect(133,130,200,75,bg);a.rect(144,140,28,55,mid);a.rect(294,140,28,55,edge);txt(a,214,MAPS[i].0,W);}
+ if skin{card(a,196,129,74,80,true);card(a,120,142,56,56,false);card(a,290,142,56,56,false);actor(a,233,170,i,1,0,0,0);actor(a,148,170,(i+SKIN_COUNT-1)%SKIN_COUNT,1,0,0,0);actor(a,318,170,(i+1)%SKIN_COUNT,1,0,0,0);txt(a,214,SKIN_NAMES[i],W);}else{card(a,164,127,138,80,true);mini_map(a,164,127,i);txt(a,214,MAPS[i].0,W);}
  let mut b=Line::new();let _=write!(b,"<  {} / {}  >",i+1,if skin{SKIN_COUNT}else{10});txt(a,249,b.s(),W);
  let unlocked=if skin{true}else{s.maps&(1<<i)!=0};let selected=if skin{s.skin==i}else{s.map==i};
  if selected{btn(a,287,"ВЫБРАН",0x7ef0)}else if unlocked{btn(a,287,"ВЫБРАТЬ",GOLD)}else{let mut l=Line::new();let _=write!(l,"КУПИТЬ {}",if skin{5+i*3}else{10+i*5});btn(a,287,l.s(),GOLD)}
  btn(a,338,"НАЗАД",0xbdf7);a.show()}
-fn end(a:&Api,s:&Save,g:&Run){checker(a);menu_title(a,95,"ИГРА ОКОНЧЕНА");number(a,135,"Очки",g.score());number(a,163,"Рекорд",s.best);number(a,191,"Монеты +",g.coins);btn(a,224,"ЕЩЁ РАЗ",GOLD);if g.checkpoint>g.continued{btn(a,272,"ЧЕКПОИНТ",0x7ef0);}btn(a,320,"МЕНЮ",0xbdf7);a.show()}
-fn fresh_run(a:&Api,s:&mut Save)->Run{s.skins=s.skins.wrapping_add(2);s.save(a);Run::new(mix(a.now()^s.skins.wrapping_mul(0x9e3779b9)),s.map)}
-fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut idx=0usize;let mut g=fresh_run(a,&mut s);let mut next=a.now();let mut render_at=next;let mut sim_phase=0u32;let mut render_phase=0u32; a.keep_screen_on(true);menu(a,&s);
- loop{let wait=if mode==1{let now=a.now();(next.wrapping_sub(now)as i32).min(render_at.wrapping_sub(now)as i32).max(0)as u32}else{u32::MAX};if let Some(e)=a.event(wait){match e.kind{
- BUTTON=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0;},
- PAUSE=>{if mode==1{g.release();}loop{match a.event(u32::MAX).map(|v|v.kind){Some(RESUME)=>break,Some(BUTTON)=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0},_=>{}}}next=a.now();render_at=next;invalidate();if mode==1{draw(a,&s,&g)}else if mode==0{menu(a,&s)}else if mode==4{end(a,&s,&g)}else{shop(a,&s,mode==2,idx)}},
+fn end(a:&Api,s:&Save,g:&Run){checker(a);menu_title(a,66,"ИГРА ОКОНЧЕНА");card(a,132,103,202,111,true);pixtext(a,233,119,"SCORE",3,W);let mut l=Line::new();let _=write!(l,"{}",g.score());pixtext(a,233,146,l.s(),6,GOLD);number(a,194,"Рекорд",s.best);number(a,217,"Монеты",g.coins);btn(a,249,"ЕЩЁ РАЗ",GOLD);if g.checkpoint>g.continued{btn(a,298,"ЧЕКПОИНТ",0x7ef0);}btn(a,347,"МЕНЮ",0xbdf7);a.show()}
+fn paused(a:&Api,s:&Save,g:&Run){checker(a);menu_title(a,80,"ПАУЗА");number(a,124,"Очки",g.score());number(a,150,"Монеты",g.coins);actor(a,233,191,s.skin,1,0,0,0);btn(a,224,"ПРОДОЛЖИТЬ",GOLD);btn(a,272,"ЗАНОВО",0x9e7f);btn(a,320,"В МЕНЮ",0xbdf7);a.show();}
+fn stats(a:&Api,s:&Save){checker(a);menu_title(a,64,"СТАТИСТИКА");number(a,110,"Рекорд",s.best);number(a,148,"Забеги",s.runs);number(a,186,"Всего очков",s.total);number(a,224,"Собрано монет",s.earned);number(a,262,"Монеты",s.cash);btn(a,330,"НАЗАД",0xbdf7);a.show();}
+fn settings(a:&Api,s:&Save){checker(a);menu_title(a,64,"НАСТРОЙКИ");btn(a,120,if s.flags&1!=0{"ЭФФЕКТЫ: ВКЛ"}else{"ЭФФЕКТЫ: ВЫКЛ"},0x9e7f);btn(a,175,if s.flags&2!=0{"FPS: ВИДНО"}else{"FPS: СКРЫТО"},0x9e7f);btn(a,230,if s.flags&4!=0{"РЕЖИМ: 30 FPS"}else{"РЕЖИМ: 60 FPS"},0x7ef0);btn(a,330,"НАЗАД",0xbdf7);a.show();}
+fn fresh_run(a:&Api,s:&mut Save)->Run{s.skins=s.skins.wrapping_add(2);s.runs=s.runs.saturating_add(1);s.save(a);Run::new(mix(a.now()^s.skins.wrapping_mul(0x9e3779b9)),s.map)}
+fn main(a:&'static Api)->i32{
+ let mut s=Save::load(a);let mut mode=0u8;let mut idx=0usize;let mut g=Run::new(a.now(),s.map);let mut next=a.now();let mut render_at=next;let mut sim_phase=0u32;let mut render_phase=0u32;let mut fps_at=next;let mut frames=0u32;
+ let mut last_coins=0u32;
+ a.keep_screen_on(true);menu(a,&s);
+ loop{
+ let wait=if mode==1{let now=a.now();(next.wrapping_sub(now)as i32).min(render_at.wrapping_sub(now)as i32).max(0)as u32}else{u32::MAX};
+ if let Some(e)=a.event(wait){match e.kind{
+ BUTTON=>{if mode==1||mode==5{s.settle(a,&mut g);}s.save(a);a.keep_screen_on(false);return 0;},
+ PAUSE=>{if mode==1{g.release();}loop{match a.event(u32::MAX).map(|v|v.kind){Some(RESUME)=>break,Some(BUTTON)=>{if mode==1||mode==5{s.settle(a,&mut g);}s.save(a);a.keep_screen_on(false);return 0},_=>{}}}
+ next=a.now();render_at=next;fps_at=next;frames=0;invalidate();match mode{0=>menu(a,&s),1=>draw(a,&s,&g),2|3=>shop(a,&s,mode==2,idx),4=>end(a,&s,&g),5=>paused(a,&s,&g),6=>stats(a,&s),_=>settings(a,&s)}},
  CROWN if mode==2||mode==3=>{let n=if mode==2{SKIN_COUNT}else{10};idx=(idx as i32+e.delta.signum()as i32).rem_euclid(n as i32)as usize;shop(a,&s,mode==2,idx)},
  TOUCH_UP if mode==1=>g.release(),
- TOUCH_DOWN=>{let y=e.y;match mode{
- 0=>{if (229..269).contains(&y){g=fresh_run(a,&mut s);mode=1;next=a.now();render_at=next;}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
- 1=>g.jump(),
- 2|3=>{let is_skin=mode==2;let n=if is_skin{SKIN_COUNT}else{10};if (235..280).contains(&y)||((130..205).contains(&y)&&(e.x<190||e.x>275)){idx=(idx+if e.x<233{n-1}else{1})%n;}else if (287..327).contains(&y){if is_skin{s.skin=idx;s.save(a);}else{let bit=1u32<<idx;let price=(10+idx*5)as u32;let owned=s.maps&bit!=0;if owned||s.cash>=price{if !owned{s.cash-=price;}s.maps|=bit;s.map=idx;s.save(a);}}}else if (338..378).contains(&y){mode=0;menu(a,&s);continue}shop(a,&s,is_skin,idx);},
- 4=>{if (224..264).contains(&y){g=fresh_run(a,&mut s);next=a.now();render_at=next;mode=1;}else if (272..312).contains(&y)&&g.revive(){g.coins=0;next=a.now();render_at=next;mode=1;}else if (320..360).contains(&y){mode=0;menu(a,&s);}},_=>{}
+ TOUCH_DOWN=>{let y=e.y;let x=e.x;match mode{
+ 0=>{if (221..261).contains(&y){g=fresh_run(a,&mut s);mode=1;next=a.now();render_at=next;fps_at=next;frames=0;last_coins=0;invalidate();}
+ else if (270..310).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}
+ else if (319..359).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}
+ else if (366..407).contains(&y){if x<233{mode=6;stats(a,&s);}else{mode=7;settings(a,&s);}}},
+ 1=>{if (75..111).contains(&y)&&(96..150).contains(&x){g.release();mode=5;paused(a,&s,&g);}else{g.jump();}},
+ 2|3=>{let is_skin=mode==2;let n=if is_skin{SKIN_COUNT}else{10};if (235..280).contains(&y)||((130..205).contains(&y)&&(x<190||x>275)){idx=(idx+if x<233{n-1}else{1})%n;}
+ else if (287..327).contains(&y){if is_skin{s.skin=idx;s.save(a);}else{let bit=1u32<<idx;let price=(10+idx*5)as u32;let owned=s.maps&bit!=0;if owned||s.cash>=price{if !owned{s.cash-=price;}s.maps|=bit;s.map=idx;s.save(a);}}}
+ else if (338..378).contains(&y){mode=0;menu(a,&s);continue}shop(a,&s,is_skin,idx);},
+ 4=>{if (249..289).contains(&y){g=fresh_run(a,&mut s);next=a.now();render_at=next;fps_at=next;frames=0;last_coins=0;mode=1;invalidate();}
+ else if (298..338).contains(&y)&&g.revive(){g.coins=0;last_coins=0;next=a.now();render_at=next;fps_at=next;frames=0;mode=1;invalidate();}
+ else if (347..387).contains(&y){mode=0;menu(a,&s);}},
+ 5=>{if (224..264).contains(&y){mode=1;next=a.now();render_at=next;fps_at=next;frames=0;invalidate();}
+ else if (272..312).contains(&y){s.settle(a,&mut g);g=fresh_run(a,&mut s);mode=1;next=a.now();render_at=next;fps_at=next;frames=0;last_coins=0;invalidate();}
+ else if (320..360).contains(&y){s.settle(a,&mut g);mode=0;menu(a,&s);}},
+ 6=>{if (330..370).contains(&y){mode=0;menu(a,&s);}},
+ 7=>{if (120..160).contains(&y){s.flags^=1;}else if (175..215).contains(&y){s.flags^=2;}else if (230..270).contains(&y){s.flags^=4;}else if (330..370).contains(&y){mode=0;menu(a,&s);continue;}s.save(a);settings(a,&s);},_=>{}
  }},_=>{}}}
- if mode==1{let mut steps=0;while (a.now().wrapping_sub(next)as i32)>=0&&steps<6&&!g.dead{g.step();next=advance_clock(next,&mut sim_phase);steps+=1;}if g.dead{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());s.save(a);mode=4;end(a,&s,&g);}else if (a.now().wrapping_sub(render_at)as i32)>=0{draw(a,&s,&g);render_at=advance_clock(render_at,&mut render_phase);let now=a.now();if (now.wrapping_sub(render_at)as i32)>=0{render_at=advance_clock(now,&mut render_phase);}}if steps==6&&(a.now().wrapping_sub(next)as i32)>=0{next=advance_clock(a.now(),&mut sim_phase);}}
+ if mode==1{
+ let mut steps=0;while (a.now().wrapping_sub(next)as i32)>=0&&steps<6&&!g.dead{g.step();next=advance_clock(next,&mut sim_phase);steps+=1;}
+ if g.dead{let coins=g.coins;s.settle(a,&mut g);g.coins=coins;mode=4;end(a,&s,&g);}
+ else if (a.now().wrapping_sub(render_at)as i32)>=0{
+ let now=a.now();let dt=now.wrapping_sub(fps_at);if dt>=1000{g.fps=(frames.saturating_mul(1000)/dt).min(99);fps_at=now;frames=0;}
+ if g.coins!=last_coins{last_coins=g.coins;}
+ draw(a,&s,&g);frames=frames.saturating_add(1);
+ render_at=advance_clock(render_at,&mut render_phase);if s.flags&4!=0{render_at=advance_clock(render_at,&mut render_phase);}
+ let now=a.now();if (now.wrapping_sub(render_at)as i32)>=0{render_at=advance_clock(now,&mut render_phase);if s.flags&4!=0{render_at=advance_clock(render_at,&mut render_phase);}}
+ }
+ if steps==6&&(a.now().wrapping_sub(next)as i32)>=0{next=advance_clock(a.now(),&mut sim_phase);}
+ }
  }
 }
 }
