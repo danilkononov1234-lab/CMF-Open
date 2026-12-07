@@ -69,7 +69,8 @@ jobs:
              let mut g=Run::new(seed,map);
              for i in 1..100{
               let p=g.pole(i);let n=g.pole(i+1);
-              assert!(p.x>EDGE_L+24&&p.x<EDGE_R-24);
+              assert!((p.x-g.path_center(i)).abs()<130);
+              assert!((g.path_center(i+1)-g.path_center(i)).abs()<=12);
               assert_eq!(g.side(i),-g.side(i+1));
               assert!(p.hi>=n.lo-35);
               if p.kind!=NORMAL {assert_eq!(n.kind,NORMAL);}
@@ -78,22 +79,28 @@ jobs:
                for h in [p.lo+8,(p.lo+p.hi)/2,p.hi-8]{
                 g.h=h;g.spring_launch(i);
                 assert_eq!(g.vx.signum(),(n.x-p.x).signum());
-                assert!(g.x>EDGE_L&&g.x<EDGE_R);
+                assert!((g.x-p.x).abs()==WALL_HALF+BODY_HALF);
                 let ticks=((n.x+g.side(i+1)*(WALL_HALF+BODY_HALF)-g.x).abs()*256+2149)/2150;
                 let landing=g.h+(g.vy*ticks-GRAVITY*ticks*(ticks-1)/2)/256;
                 assert!(landing>=n.lo-4&&landing<=n.hi+4,"spring geometry: {} {} {} {}",seed,map,i,landing);
                }
               }
              }
-             for (x,v) in [(EDGE_L+1,-2050),(EDGE_R-1,2050)]{
-              let mut g=Run::new(seed,map);g.x=x;g.h=36;g.wall=0;g.vx=v;g.vy=0;g.step();
-              assert!(!g.dead);assert!(g.x>=EDGE_L&&g.x<=EDGE_R);
-              assert_eq!(g.vx.signum(),-v.signum());
+             for (x,v) in [(5,-2050),(461,2050)]{
+              let mut g=Run::new(seed,map);g.x=x;g.h=100;g.wall=0;g.vx=v;g.vy=0;
+              let old_x=g.x;
+              g.step();
+              assert!(!g.dead);
+              assert_eq!(g.vx,v);
+              assert_eq!((g.x-old_x).signum(),v.signum());
+              assert_eq!(g.cam_x.signum(),v.signum());
+              for _ in 0..30{g.update_camera_x();}
+              assert!((VIEW_L-2..=VIEW_R+2).contains(&(g.x-g.cam_x)));
              }
             }
            }
            assert!(springs>0);
-           println!("Checked {} spring layouts, 139392 platform pairs and 2816 edge impacts",springs);
+           println!("Checked {} spring layouts, 139392 platform pairs and 2816 camera-follow checks",springs);
           }
           '''
           Path('/tmp/wall_physics.rs').write_text(mix+physics+tests)
@@ -113,11 +120,11 @@ jobs:
           export WP2_ICON="$PWD/target/wall-jump.wp2icon"
           (cd sdk && cargo build --release -p wall-jump)
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/wall-jump target/wall-jump.bin
-          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 14 --output target/wall-jump.wp2app
+          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 15 --output target/wall-jump.wp2app
           uv run --locked wp2apps info target/wall-jump.wp2app
           test -s target/wall-jump.wp2app
       - uses: actions/upload-artifact@v4
         with:
-          name: Wall-Jump-CMF-v14
+          name: Wall-Jump-CMF-v15
           path: sdk-build/target/wall-jump.wp2app
           if-no-files-found: error
