@@ -2,6 +2,8 @@ package com.telegramwatch.fmc;
 
 import android.Manifest;
 import android.app.*;
+import android.bluetooth.*;
+import android.bluetooth.le.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -49,7 +51,35 @@ public final class MainActivity extends Activity {
  void saveCredentials()throws Exception{JSONObject j=new JSONObject().put("id",apiId).put("hash",apiHash).put("db",Base64.encodeToString(databaseKey,Base64.NO_WRAP));Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,storeKey());String val=Base64.encodeToString(c.getIV(),Base64.NO_WRAP)+"."+Base64.encodeToString(c.doFinal(j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),Base64.NO_WRAP);if(!prefs().edit().putString("creds",val).commit())throw new IllegalStateException();}
  boolean restore(){try{String val=prefs().getString("creds",null);if(val==null)return false;String[] p=val.split("\\.");Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,storeKey(),new GCMParameterSpec(128,Base64.decode(p[0],Base64.NO_WRAP)));JSONObject j=new JSONObject(new String(c.doFinal(Base64.decode(p[1],Base64.NO_WRAP)),java.nio.charset.StandardCharsets.UTF_8));apiId=j.getInt("id");apiHash=j.getString("hash");databaseKey=Base64.decode(j.getString("db"),Base64.NO_WRAP);return true;}catch(Exception e){return false;}}
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);forward=false;credentials();}
- void credentials(){layout("Telegram Watch",true);body.addView(text("Вход через Telegram API",20,FG));body.addView(text("Данные сохраняются в Android Keystore. Код входа и пароль вводятся только здесь. Приложение подключается к Telegram через TDLib.",14,MUTED));if(restore()){addButton(body,"Продолжить сохранённый сеанс",true,this::start);body.addView(text("Чтобы сменить аккаунт, сначала выйди из текущего сеанса.",13,MUTED));return;}EditText id=field("api_id",InputType.TYPE_CLASS_NUMBER);EditText hash=field("api_hash",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);addButton(body,"Подключить Telegram",true,()->{try{int i=Integer.parseInt(id.getText().toString().trim());String h=hash.getText().toString().trim();if(i<=0||!h.matches("[0-9a-fA-F]{32}")){toast("Проверь API ID и hash");return;}apiId=i;apiHash=h;databaseKey=new byte[32];new SecureRandom().nextBytes(databaseKey);saveCredentials();start();}catch(Exception e){toast("Не удалось сохранить настройки");}});addButton(body,"Получить API ID и hash",false,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://my.telegram.org/apps"))));}
+ void credentials(){
+ diag=false;layout("Telegram CMF",true);
+ body.addView(text("Вход в Telegram",20,FG));
+ body.addView(text("API ID и Hash задаются при сборке. Пользователь вводит только данные входа Telegram.",14,MUTED));
+ if(BuildConfig.TG_API_ID>0 && BuildConfig.TG_API_HASH.matches("[0-9a-fA-F]{32}")){
+ addButton(body,"Войти в Telegram",true,()->{try{if(!restore()){apiId=BuildConfig.TG_API_ID;apiHash=BuildConfig.TG_API_HASH;databaseKey=new byte[32];new SecureRandom().nextBytes(databaseKey);saveCredentials();}start();}catch(Exception e){note("Ошибка сохранения сеанса");}});
+ }else{body.addView(text("Эта сборка без зарегистрированных данных Telegram. Вход отключён.",16,MUTED));}
+ addButton(body,"Проверка Bluetooth FMC",false,this::diagnostics);
+ }
+ BluetoothLeScanner scanner;ScanCallback scanCallback;final Set<String> found=new HashSet<>();boolean diag=false;
+ final Runnable pollLink=new Runnable(){public void run(){if(diag&&!closed){note(BridgeService.status);main.postDelayed(this,500);}}};
+ void diagnostics(){layout("Связь с CMF",false);diag=true;main.removeCallbacks(pollLink);main.post(pollLink);
+ body.addView(text("Только тест PING. Переписки не передаются по непроверенному BLE-каналу.",15,MUTED));
+ addButton(body,"Найти часы",true,this::scanWatches);
+ addButton(body,"Отключить",false,()->{stopScan();stopService(new Intent(this,BridgeService.class));});
+ addButton(body,"Назад",false,()->{diag=false;stopScan();credentials();});
+ }
+ void stopScan(){if(scanner!=null&&scanCallback!=null)try{scanner.stopScan(scanCallback);}catch(Exception ignored){}scanner=null;scanCallback=null;}
+ void scanWatches(){
+ String[] p=Build.VERSION.SDK_INT>=31?new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT}:new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+ for(String x:p)if(checkSelfPermission(x)!=PackageManager.PERMISSION_GRANTED){requestPermissions(p,42);return;}
+ BluetoothManager bm=getSystemService(BluetoothManager.class);BluetoothAdapter adapter=bm==null?null:bm.getAdapter();
+ if(adapter==null||!adapter.isEnabled()){toast("Включи Bluetooth");return;}
+ stopScan();found.clear();scanner=adapter.getBluetoothLeScanner();if(scanner==null){toast("BLE недоступен");return;}
+ scanCallback=new ScanCallback(){@Override public void onScanResult(int type,ScanResult result){try{String n=result.getScanRecord()==null?null:result.getScanRecord().getDeviceName();if(n==null)n=result.getDevice().getName();String a=result.getDevice().getAddress();if(n==null||!n.toLowerCase(Locale.ROOT).contains("cmf")||!found.add(a))return;final String title=n;main.post(()->{if(diag)addButton(body,title+" · "+a,false,()->{stopScan();if(BridgeService.running){toast("Сначала отключи часы");return;}startForegroundService(new Intent(MainActivity.this,BridgeService.class).putExtra("address",a));});});}catch(Exception ignored){}} @Override public void onScanFailed(int error){main.post(()->toast("Ошибка BLE "+error));}};
+ try{scanner.startScan(scanCallback);main.postDelayed(this::stopScan,12000);toast("Поиск часов");}catch(Exception e){toast("Ошибка сканирования");}
+ }
+ @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==42&&diag){for(int a:g)if(a!=PackageManager.PERMISSION_GRANTED)return;scanWatches();}}
+ void qrLogin(Object a){layout("Вход по QR",true);String link=str(a,"link");body.addView(text("Открой Telegram на другом авторизованном устройстве → Настройки → Устройства → Подключить устройство.",15,FG));try{com.google.zxing.common.BitMatrix matrix=new com.google.zxing.qrcode.QRCodeWriter().encode(link,com.google.zxing.BarcodeFormat.QR_CODE,320,320);android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(320,320,android.graphics.Bitmap.Config.ARGB_8888);for(int y=0;y<320;y++)for(int x=0;x<320;x++)b.setPixel(x,y,matrix.get(x,y)?Color.BLACK:Color.WHITE);ImageView image=new ImageView(this);image.setImageBitmap(b);body.addView(image,new LinearLayout.LayoutParams(-1,dp(280)));}catch(Exception e){note("Ошибка QR");}}
  static Object get(Object o,String f){try{return o.getClass().getField(f).get(o);}catch(Exception e){return null;}}
  static long num(Object o,String f){Object x=get(o,f);return x instanceof Number?((Number)x).longValue():0;}
  static String str(Object o,String f){Object x=get(o,f);return x instanceof String?(String)x:"";}
@@ -59,13 +89,14 @@ public final class MainActivity extends Activity {
  @SuppressWarnings({"rawtypes","unchecked"}) void request(String type,Result callback,Object... fields){if(client==null||closed)return;try{TdApi.Function f=(TdApi.Function)obj(type,fields);client.send(f,v->main.post(()->{if(!closed)callback.accept(v);}));}catch(Exception e){note("Несовместимый метод TDLib: "+type);loading=false;}}
  boolean error(TdApi.Object r){if(!"Error".equals(kind(r)))return false;String s=str(r,"message");if(!s.matches("[A-Z0-9_ :.-]{1,100}"))s="Запрос отклонён";note("Telegram: "+num(r,"code")+" · "+s);return true;}
  void ok(TdApi.Object r){error(r);}
- void start(){if(client!=null)return;layout("Telegram Watch",true);note("Подключение к Telegram…");try{Client.execute(new TdApi.SetLogVerbosityLevel(0));client=Client.create(v->main.post(()->update(v)),null,null);}catch(Throwable t){note("TDLib не запустилась: "+t.getClass().getSimpleName());}}
+ void start(){if(client!=null)return;layout("Telegram CMF",true);note("Подключение к Telegram…");try{Client.execute(new TdApi.SetLogVerbosityLevel(0));client=Client.create(v->main.post(()->update(v)),null,null);}catch(Throwable t){note("TDLib не запустилась: "+t.getClass().getSimpleName());}}
  void update(TdApi.Object v){if(closed)return;String k=kind(v);if(k.equals("UpdateAuthorizationState")){Object a=get(v,"authorizationState");authState=kind(a);authorization(a);return;}if(k.equals("UpdateNewMessage")&&ready){Object m=get(v,"message");long id=num(m,"chatId");if(forward&&id==activeChat&&!Boolean.TRUE.equals(get(m,"isOutgoing")))notifyWatch(activeTitle,messageText(m));if(id==activeChat&&compose!=null){main.removeCallbacks(refreshHistory);main.postDelayed(refreshHistory,450);}}}
  final Runnable refreshHistory=()->{if(ready&&activeChat!=0&&compose!=null)history(false);};
  void authorization(Object a){switch(authState){
  case "AuthorizationStateWaitTdlibParameters":
  request("SetTdlibParameters",this::ok,"useTestDc",false,"databaseDirectory",new File(getFilesDir(),"tdlib").getAbsolutePath(),"filesDirectory",new File(getFilesDir(),"tdfiles").getAbsolutePath(),"databaseEncryptionKey",databaseKey,"useFileDatabase",true,"useChatInfoDatabase",true,"useMessageDatabase",true,"useSecretChats",false,"apiId",apiId,"apiHash",apiHash,"systemLanguageCode","ru","deviceModel",Build.MODEL,"systemVersion",Build.VERSION.RELEASE,"applicationVersion","0.1");break;
- case "AuthorizationStateWaitPhoneNumber":authForm("Номер телефона","+7…",InputType.TYPE_CLASS_PHONE,"SetAuthenticationPhoneNumber","phoneNumber");break;
+ case "AuthorizationStateWaitPhoneNumber":authForm("Номер телефона","+7…",InputType.TYPE_CLASS_PHONE,"SetAuthenticationPhoneNumber","phoneNumber");addButton(body,"Вход по QR",true,()->request("RequestQrCodeAuthentication",this::ok,"otherUserIds",new long[0]));break;
+ case "AuthorizationStateWaitOtherDeviceConfirmation":qrLogin(a);break;
  case "AuthorizationStateWaitCode":authForm("Код от Telegram","Код",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,"CheckAuthenticationCode","code");break;
  case "AuthorizationStateWaitPassword":authForm("Пароль двухэтапной защиты","Пароль",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,"CheckAuthenticationPassword","password");break;
  case "AuthorizationStateWaitEmailAddress":authForm("Telegram запрашивает email","Email",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,"SetAuthenticationEmailAddress","emailAddress");break;
@@ -84,5 +115,5 @@ public final class MainActivity extends Activity {
  void settings(){if(!ready)return;final long chat=activeChat;final String title=activeTitle;compose=null;++generation;layout("Настройки",false);body.addView(text("Часы CMF",21,FG));body.addView(text("Передача идёт через обычные уведомления Android и Nothing X. Добавь Telegram Watch в список приложений уведомлений Nothing X. Отдельный чат на экране приложения FMC пока недоступен.",15,MUTED));if(chat!=0){CheckBox box=new CheckBox(this);box.setText("Показывать новые сообщения текущего чата на часах");box.setTextColor(FG);box.setChecked(forward);box.setOnCheckedChangeListener((v,x)->{forward=x;if(x)ensureNotifications();});body.addView(box);}addButton(body,"Проверочное уведомление",true,()->notifyWatch("Telegram Watch","Проверка связи с часами"));addButton(body,"Вернуться",false,()->{if(chat!=0){boolean f=forward;openChat(chat,title);forward=f;}else chats();});addButton(body,"Выйти из Telegram",false,()->new AlertDialog.Builder(this).setMessage("Завершить этот сеанс Telegram?").setNegativeButton("Отмена",null).setPositiveButton("Выйти",(d,i)->request("LogOut",this::ok)).show());}
  boolean ensureNotifications(){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},12);toast("Разреши уведомления и повтори отправку");return false;}return true;}
  void notifyWatch(String title,String msg){if(!ensureNotifications())return;NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("watch","Сообщения для часов",NotificationManager.IMPORTANCE_DEFAULT));Notification.Builder n=new Notification.Builder(this,"watch").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(msg).setStyle(new Notification.BigTextStyle().bigText(msg)).setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true);nm.notify(31,n.build());toast("Уведомление Android отправлено; доставку на часы контролирует Nothing X");}
- @Override public void onDestroy(){closed=true;main.removeCallbacksAndMessages(null);if(client!=null){try{client.send(new TdApi.Close(),null);}catch(Exception ignored){}}super.onDestroy();}
+ @Override public void onDestroy(){closed=true;main.removeCallbacksAndMessages(null);if(client!=null){try{client.send(new TdApi.Close(),null);}catch(Exception ignored){}}stopScan();diag=false;super.onDestroy();}
 }
