@@ -138,18 +138,19 @@ impl Run{
  let hi=if i==0{115+((q>>16)%18)as i32}else{lo+if q%4==0{175+((q>>16)%30)as i32}else{137+((q>>16)%27)as i32}};
  // Introduce each hazard at a readable pace; keep checkpoint walls safe.
  // Specials are isolated: each has an ordinary landing wall immediately before and after it.
- let kind=if i<4||i%3!=(self.seed%3)as i32{NORMAL}else if i<12{match q%8{0=>SPRING,1=>MOVING,_=>NORMAL}}else{match (q>>4)%20{0=>SPIKES,1=>ELECTRIC,2|3|10=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
+ let kind=if i<3||i%3!=(self.seed%3)as i32{NORMAL}else if i<9{match q%6{0=>SPRING,1=>SPIKES,2=>MOVING,_=>NORMAL}}else if i<24{match (q>>4)%12{0=>NORMAL,1|2=>SPIKES,3=>ELECTRIC,4=>SPRING,5=>CRUMBLE,6=>MOVING,7=>SAW,8=>ROTATING,9=>BALL,10=>BELT,_=>NORMAL}}else{match (q>>4)%12{0|1=>SPIKES,2|3=>ELECTRIC,4=>SPRING,5=>CRUMBLE,6=>MOVING,7=>SAW,8|9=>ROTATING,10=>BALL,_=>BELT}};
  let x=x+if kind==MOVING{let p=(self.t as i32+i*13).rem_euclid(72);(if p<36{p}else{72-p})-18}else{0};
+ let hi=if i>=12&&kind==NORMAL&&q%3==0{hi-((i/12).min(3)*8)}else{hi};
  Pole{x,lo,hi,kind}
  }
  fn gone(&self,i:i32)->bool{self.broken.contains(&i)}
  fn break_wall(&mut self,i:i32){self.broken[self.break_at]=i;self.break_at=(self.break_at+1)%8;}
  fn launch(&mut self,dir:i32,boost:bool){self.spring_air=boost;self.vx=dir*if boost{2150}else{2050};self.vy=if boost{3000}else{2800};self.sfx=if boost{3}else{1};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;self.jump_fx=10;}
- fn spring_launch(&mut self,i:i32){let p=self.pole(i);let next=self.pole(i+1);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.launch(dir,true);self.h=self.h.clamp(p.lo+8,p.hi-8);let tx=next.x+self.side(i+1)*(WALL_HALF+BODY_HALF);let distance=(tx-self.x).abs();let ticks=((distance*256+2149)/2150).max(1);let target=self.h.clamp(next.lo+16,next.hi-16);let rise=target-self.h;self.vy=((rise*256+GRAVITY*ticks*(ticks-1)/2)/ticks).clamp(-1000,4800);self.grip=i;self.safe=self.safe.max(18);}
+ fn spring_launch(&mut self,i:i32){let p=self.pole(i);let next=self.pole(i+1);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.launch(dir,true);self.h=self.h.clamp(p.lo+8,p.hi-8);let tx=next.x+self.side(i+1)*(WALL_HALF+BODY_HALF);let distance=(tx-self.x).abs();let ticks=((distance*256+2149)/2150).max(1);let target=self.h.clamp(next.lo+16,next.hi-16);let rise=target-self.h;self.vy=((rise*256+GRAVITY*ticks*(ticks-1)/2)/ticks).clamp(-1000,4800);self.grip=i;self.safe=self.safe.max(12);}
  fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.spring_air=false;self.vx=d*1850;self.vy=1150;self.sfx=2;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
  fn release(&mut self){self.hold=false;if !self.spring_air&&self.vy>2480&&self.age<6&&self.spin==0{self.vy=2480}}
  fn coin(&self,row:i32)->i32{self.path_center(row)-58+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
- fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<40}
+ fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<if i<24{48}else{58}}
  fn electric_warn(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112>=96}
  fn rot_side(&self,i:i32)->i32{if (self.t.wrapping_add((i as u32).wrapping_mul(11)))/48%2==0{1}else{-1}}
  fn ball(&self,p:&Pole,i:i32)->(i32,i32){let q=(self.t/3+(i as u32).wrapping_mul(3))as usize%16;let dx=[0,12,23,30,33,30,23,12,0,-12,-23,-30,-33,-30,-23,-12][q];let dy=[33,30,23,12,0,-12,-23,-30,-33,-30,-23,-12,0,12,23,30][q];(p.x+self.side(i)*43+dx,p.lo+(p.hi-p.lo)/2+dy)}
@@ -169,9 +170,9 @@ impl Run{
  if self.spin>0{self.spin+=1;if self.spin>18{self.spin=0}}
  if self.wall!=0{
  let p=self.pole(self.grip);self.x=p.x+self.wall*(WALL_HALF+BODY_HALF);
- if self.grip!=0||self.h>36{self.slide=(self.slide+1).min(120);let rate=if p.kind==BELT{if self.grip%2==0{340}else{-680}}else if self.slide<22{0}else{-(38+self.slide.min(65))};self.fy+=rate;self.h+=self.fy/256;self.fy%=256;}
+ if self.grip!=0||self.h>36{self.slide=(self.slide+1).min(120);let rate=if p.kind==BELT{if self.grip%2==0{340}else{-680}}else if self.slide<12{0}else{-(48+self.slide.min(75)+((self.grip/12).min(5)*12))};self.fy+=rate;self.h+=self.fy/256;self.fy%=256;}
  if self.h<p.lo-12||self.h>p.hi+10||self.gone(self.grip){self.vx=self.wall*683;self.vy=-512;self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;}
- else if p.kind==CRUMBLE&&self.slide>=20{self.break_wall(self.grip);self.wall=0;self.vx=0;self.vy=-683;self.fx=0;self.fy=0;self.flip=true;self.age=0;}
+ else if p.kind==CRUMBLE&&self.slide>=16{self.break_wall(self.grip);self.wall=0;self.vx=0;self.vy=-683;self.fx=0;self.fy=0;self.flip=true;self.age=0;}
  }else{
  let ox=self.x;let oh=self.h;self.fx+=self.vx;self.fy+=self.vy;self.x+=self.fx/256;self.h+=self.fy/256;self.fx%=256;self.fy%=256;
  self.vy=(self.vy-GRAVITY).max(-3500);let dx=self.x-ox;
@@ -193,10 +194,10 @@ impl Run{
  if self.buffer>0{if self.flip&&self.age>=4&&self.wall==0&&self.hold{self.jump();}else{self.buffer-=1;}}
  self.peak=self.peak.max(self.h);if self.score_flash>0{self.score_flash-=1;}let target=(self.h-90).max(0);if target>self.cam{self.cam+=(target-self.cam+5)/6}
  if row>0&&row>self.last&&(self.h-row*SPACING-45).abs()<19&&(self.x-self.coin(row)).abs()<20{self.coins=self.coins.saturating_add(1);self.last=row;self.coin_flash=20;self.sfx=5;}
- if row>=9&&row%9==0&&row>self.pickup&&(self.h-row*SPACING-76).abs()<24&&(self.x-self.path_center(row)).abs()<24{self.shield=true;self.pickup=row;self.coin_flash=20;self.sfx=6;}
+ if row>=15&&row%15==0&&row>self.pickup&&(self.h-row*SPACING-76).abs()<24&&(self.x-self.path_center(row)).abs()<24{self.shield=true;self.pickup=row;self.coin_flash=20;self.sfx=6;}
  // The screen is only a viewport, never a physical boundary.
  self.update_camera_x();
- if self.h<self.cam-188||self.h< -65{self.dead=true;self.sfx=7;}
+ if self.h<self.cam-155||self.h< -65{self.dead=true;self.sfx=7;}
  }
  fn score(&self)->u32{self.shown_score}
 }
@@ -306,7 +307,7 @@ fn actor(a:&Api,x:i32,y:i32,s:usize,d:i32,t:u32,spin:i32,wall:i32){
 }
 fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g);
  let lo=(g.cam-210).max(0)/SPACING;let hi=(g.cam+390)/SPACING+1;
- for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>=9&&i%9==0&&i>g.pickup{let y=330-(i*SPACING+76-g.cam);let x=g.path_center(i)-g.cam_x;rect(a,x-10,y-12,20,22,0x18c7);rect(a,x-7,y-9,14,15,0x07ff);rect(a,x-3,y-5,6,7,W);rect(a,x-3,y+6,6,4,0x07ff);}if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i)-g.cam_x;let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
+ for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>=15&&i%15==0&&i>g.pickup{let y=330-(i*SPACING+76-g.cam);let x=g.path_center(i)-g.cam_x;rect(a,x-10,y-12,20,22,0x18c7);rect(a,x-7,y-9,14,15,0x07ff);rect(a,x-3,y-5,6,7,W);rect(a,x-3,y+6,6,4,0x07ff);}if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i)-g.cam_x;let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
  if s.flags&1!=0&&g.wall==0{for j in 1..4{let xx=g.x-g.cam_x-g.vx*j/170;let yy=330-(g.h-g.cam)+g.vy*j/170;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
  if g.safe==0||g.t%4<2{actor(a,g.x-g.cam_x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
  if g.shield{let y=330-(g.h-g.cam);for j in 0..8{let dx=[0,20,28,20,0,-20,-28,-20][j];let dy=[-28,-20,0,20,28,20,0,-20][j];rect(a,g.x-g.cam_x+dx-2,y+dy-2,5,5,0x07ff);}}
