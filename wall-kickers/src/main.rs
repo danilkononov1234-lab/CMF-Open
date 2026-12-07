@@ -180,7 +180,7 @@ fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut id
  loop{let wait=if mode==1{(next.wrapping_sub(a.now())as i32).max(0)as u32}else{u32::MAX};if let Some(e)=a.event(wait){match e.kind{
  BUTTON=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0;},
  PAUSE=>{if mode==1{g.release();}loop{match a.event(u32::MAX).map(|v|v.kind){Some(RESUME)=>break,Some(BUTTON)=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0},_=>{}}}next=a.now();if mode==1{draw(a,&s,&g)}else if mode==0{menu(a,&s)}else if mode==4{end(a,&s,&g)}else{shop(a,&s,mode==2,idx)}},
- CROWN if mode==2||mode==3=>{let n=if mode==2{SKIN_COUNT}else{10};idx=(idx as i32+e.delta.signum()as i32).rem_euclid(n)as usize;shop(a,&s,mode==2,idx)},
+ CROWN if mode==2||mode==3=>{let n=if mode==2{SKIN_COUNT}else{10};idx=(idx as i32+e.delta.signum()as i32).rem_euclid(n as i32)as usize;shop(a,&s,mode==2,idx)},
  TOUCH_UP if mode==1=>g.release(),
  TOUCH_DOWN=>{let y=e.y;match mode{
  0=>{if (229..269).contains(&y){g=Run::new(a.now(),s.map);mode=1;next=a.now();}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
