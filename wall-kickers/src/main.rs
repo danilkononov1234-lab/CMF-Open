@@ -69,7 +69,10 @@ fn present_frame(a:&Api){
  }
 }
 fn mix(mut n:u32)->u32{n^=n>>16;n=n.wrapping_mul(0x7feb352d);n^=n>>15;n=n.wrapping_mul(0x846ca68b);n^(n>>16)}
-fn btn(a:&Api,y:i16,s:&str,c:u16){a.rect(107,y,252,40,c);txt(a,y+12,s,K)}
+fn btn(a:&Api,y:i16,s:&str,c:u16){a.rect(111,y+4,248,40,0x0845);a.rect(107,y,252,40,0x18c7);a.rect(111,y+3,244,34,c);a.rect(115,y+5,236,3,blend(c,W,15));a.rect(115,y+32,236,3,blend(c,K,12));txt(a,y+12,s,K)}
+fn checker(a:&Api){a.rect(0,0,466,466,0x04b7);for y in 0..8{for x in 0..8{if (x+y)%2==0{a.rect((x*60)as i16,(y*60)as i16,60,60,0x0494)}}}}
+fn menu_title(a:&Api,y:i16,s:&str){txt(a,y+3,s,0x0027);txt(a,y,s,W)}
+fn card(a:&Api,x:i16,y:i16,w:u16,h:u16,selected:bool){a.rect(x-3,y-3,w+6,h+6,if selected{W}else{0x0350});a.rect(x,y,w,h,0x032e);}
 #[derive(Clone,Copy)]
 struct Save{cash:u32,best:u32,skins:u32,maps:u32,skin:usize,map:usize}
 impl Save{
@@ -82,11 +85,11 @@ const SPACING:i32=138;
 const WALL_HALF:i32=9;
 const BODY_HALF:i32=15;
 const NORMAL:u32=0; const SPIKES:u32=1; const ELECTRIC:u32=2;
-const SPRING:u32=3; const CRUMBLE:u32=4; const MOVING:u32=5; const SAW:u32=6;
+const SPRING:u32=3; const CRUMBLE:u32=4; const MOVING:u32=5; const SAW:u32=6; const ROTATING:u32=7; const BALL:u32=8; const BELT:u32=9;
 struct Pole{x:i32,lo:i32,hi:i32,kind:u32}
-struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32}
+struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32}
 impl Run{
- fn new(seed:u32,map:usize)->Self{Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0}}
+ fn new(seed:u32,map:usize)->Self{Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0}}
  fn pole(&self,i:i32)->Pole{
  let q=mix(self.seed^(i as u32).wrapping_mul(973733)^(self.map as u32).wrapping_mul(7919));
  let gap=[196,206,188,210,178,194,202,184,192,200][self.map];
@@ -94,7 +97,8 @@ impl Run{
  let x=if i==0{104}else if i%2==0{center-gap/2}else{center+gap/2};
  let lo=if i==0{-65}else{i*SPACING-62+(q%22)as i32};
  let hi=if i==0{110}else{lo+172+((q>>16)%48)as i32};
- let kind=if i<3||i%6==0||i%6==1{NORMAL}else{let n=(q>>4)%12;match n{0|1=>SPIKES,2=>ELECTRIC,3=>SPRING,4=>CRUMBLE,5=>MOVING,6 if i>8=>SAW,_=>NORMAL}};
+ // Introduce each hazard at a readable pace; keep checkpoint walls safe.
+ let kind=if i<3||i%6==0||i%6==1{NORMAL}else if i==3{SPRING}else if i==4{ELECTRIC}else if i==5{SPIKES}else if i==8{ROTATING}else if i==9{BALL}else if i==10{BELT}else if i==11{SAW}else{match (q>>4)%15{0|1=>SPIKES,2=>ELECTRIC,3=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
  let x=x+if kind==MOVING{let p=(self.t as i32+i*13).rem_euclid(72);(if p<36{p}else{72-p})-18}else{0};
  Pole{x,lo,hi,kind}
  }
@@ -104,22 +108,27 @@ impl Run{
  fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=3{let d=if self.vx>=0{-1}else{1};self.vx=d*11;self.vy=18;self.flip=false;self.age=0;self.spin=1;self.buffer=0;}else{self.buffer=4;}}
  fn release(&mut self){self.hold=false;if self.vy>15&&self.age<5&&self.spin==0{self.vy=15}}
  fn coin(&self,row:i32)->i32{175+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
- fn live_electric(&self,i:i32)->bool{(self.t+i as u32*7)%96<34}
+ fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<40}
+ fn electric_warn(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112>=96}
+ fn rot_side(&self,i:i32)->i32{if (self.t.wrapping_add((i as u32).wrapping_mul(11)))/48%2==0{1}else{-1}}
+ fn ball(&self,p:&Pole,i:i32)->(i32,i32){let q=(self.t/3+(i as u32).wrapping_mul(3))as usize%16;let dx=[0,12,23,30,33,30,23,12,0,-12,-23,-30,-33,-30,-23,-12][q];let dy=[33,30,23,12,0,-12,-23,-30,-33,-30,-23,-12,0,12,23,30][q];(p.x+if i%2==0{43}else{-43}+dx,p.lo+(p.hi-p.lo)/2+dy)}
  fn saw(&self,p:&Pole,i:i32)->(i32,i32){let q=(self.t as i32*3+i*31).rem_euclid(144);let f=if q<72{q}else{144-q};(p.x+if i%2==0{24}else{-24},p.lo+24+f*(p.hi-p.lo-48)/72)}
  fn hurt(&self,p:&Pole,i:i32)->bool{
  if self.safe>0{return false}
  let dx=(self.x-p.x).abs();
  (p.kind==SPIKES&&dx<35&&self.h>p.hi-42&&self.h<p.hi+16)||
  (p.kind==ELECTRIC&&self.live_electric(i)&&dx<29&&self.h>p.lo&&self.h<p.hi)||
- (p.kind==SAW&&{let(x,y)=self.saw(p,i);(self.x-x).abs()<25&&(self.h-y).abs()<25})
+ (p.kind==SAW&&{let(x,y)=self.saw(p,i);let dx=self.x-x;let dy=self.h-y;dx.abs()<27&&dy.abs()<27&&dx*dx+dy*dy<27*27})||
+ (p.kind==ROTATING&&dx<36&&self.h>p.lo+4&&self.h<p.hi-4&&(self.x-p.x).signum()==self.rot_side(i))||
+ (p.kind==BALL&&{let(x,y)=self.ball(p,i);let dx=self.x-x;let dy=self.h-y;dx.abs()<29&&dy.abs()<29&&dx*dx+dy*dy<29*29})
  }
  fn revive(&mut self)->bool{if self.checkpoint<=self.continued{return false}let i=self.checkpoint;let p=self.pole(i);let dir=if i%2==0{1}else{-1};self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.h=p.hi-48;self.wall=dir;self.grip=i;self.cam=(self.h-96).max(0);self.vx=0;self.vy=0;self.spin=0;self.flip=false;self.dead=false;self.safe=32;self.continued=i;self.buffer=0;self.slide=0;self.hold=false;true}
  fn step(&mut self){if self.dead{return}self.t=self.t.wrapping_add(1);self.age+=1;if self.safe>0{self.safe-=1}
  if self.spin>0{self.spin+=1;if self.spin>12{self.spin=0}}
  if self.wall!=0{
  let p=self.pole(self.grip);self.x=p.x+self.wall*(WALL_HALF+BODY_HALF);
- if self.grip!=0||self.h>36{self.slide=(self.slide+1).min(36);self.h-=1+self.slide/18;}
- if self.h<p.lo-12||self.gone(self.grip){self.vx=self.wall*4;self.vy=-3;self.wall=0;self.flip=true;self.age=0;}
+ if self.grip!=0||self.h>36{self.slide=(self.slide+1).min(36);if p.kind==BELT{self.h+=if self.grip%2==0{2}else{-4};}else{self.h-=1+self.slide/18;}}
+ if self.h<p.lo-12||self.h>p.hi+10||self.gone(self.grip){self.vx=self.wall*4;self.vy=-3;self.wall=0;self.flip=true;self.age=0;}
  else if p.kind==CRUMBLE&&self.slide>=9{self.break_wall(self.grip);self.wall=0;self.vx=0;self.vy=-4;self.flip=true;self.age=0;}
  }else{
  let ox=self.x;let oh=self.h;self.x+=self.vx;self.h+=self.vy;
@@ -140,11 +149,11 @@ impl Run{
  }
  let row=self.h.max(0)/SPACING;for i in (row-1).max(0)..=row+2{if !self.gone(i)&&self.hurt(&self.pole(i),i){self.dead=true}}
  if self.buffer>0{self.buffer-=1;}
- self.peak=self.peak.max(self.h);let target=(self.h-90).max(0);if target>self.cam{self.cam+=(target-self.cam+3)/4}
+ self.peak=self.peak.max(self.h);let new_score=self.score();if new_score>self.shown_score{self.shown_score=new_score;self.score_flash=12;}else if self.score_flash>0{self.score_flash-=1;}let target=(self.h-90).max(0);if target>self.cam{self.cam+=(target-self.cam+3)/4}
  if row>0&&row>self.last&&(self.h-row*SPACING-45).abs()<19&&(self.x-self.coin(row)).abs()<20{self.coins+=1;self.last=row;}
  if self.h<self.cam-118||self.h< -65||self.x<25||self.x>441{self.dead=true}
  }
- fn score(&self)->u32{(self.peak.max(0)/10)as u32}
+ fn score(&self)->u32{((self.peak-36).max(0)/24)as u32}
 }
 fn rgb(r:u32,g:u32,b:u32)->u16{(((r>>3)<<11)|((g>>2)<<5)|(b>>3))as u16}
 fn blend(a:u16,b:u16,t:u32)->u16{let f=|x:u32,y:u32|((x*(32-t)+y*t)/32)as u16;(f((a>>11)as u32,(b>>11)as u32)<<11)|(f(((a>>5)&63)as u32,((b>>5)&63)as u32)<<5)|f((a&31)as u32,(b&31)as u32)}
@@ -176,11 +185,25 @@ fn backdrop(a:&Api,s:&Save,cam:i32){let(top,bottom,far,dark,light)=palette(s.map
 const NUM:[u16;10]=[0b111101101101111,0b010110010010111,0b111001111100111,0b111001111001111,0b101101111001001,0b111100111001111,0b111100111101111,0b111001001001001,0b111101111101111,0b111101111001111];
 fn big_score(a:&Api,score:u32){let mut n=score;let mut d=[0usize;8];let mut len=0;loop{d[len]=(n%10)as usize;len+=1;n/=10;if n==0||len==8{break}}let x=233-len as i32*13;for i in 0..len{let bits=NUM[d[len-1-i]];for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,x+i as i32*26+xx*7-2,31+yy*7-2,11,11,0x1082);}}}for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,x+i as i32*26+xx*7,31+yy*7,7,7,W);}}}}}
 fn pole_draw(a:&Api,g:&Run,p:&Pole,i:i32){if g.gone(i){return}let y=330-(p.hi-g.cam);let h=(p.hi-p.lo)as u16;
- let c=match p.kind{SPRING=>0x995f,CRUMBLE=>0x9c92,ELECTRIC=>0x06fc,MOVING=>0x7db9,SAW=>0x9d75,_=>0xd3a4};
+ let c=match p.kind{SPRING=>0x995f,CRUMBLE=>0x9c92,ELECTRIC=>0x06fc,MOVING=>0x7db9,SAW=>0x9d75,ROTATING=>0xa554,BALL=>0x8c71,BELT=>0x5350,_=>[0xe185,0xdb46,0x9e7f,0xa245,0x7b7d,0x3d18,0xc34a,0x8c4e,0xc52f,0x725b][g.map]};
  let bright=blend(c,W,12);let dark=blend(c,0x18a3,18);
  rect(a,p.x-9,y,18,h,0x3183);rect(a,p.x-6,y+3,12,h-6,c);rect(a,p.x-6,y+4,3,h-8,bright);rect(a,p.x+4,y+4,2,h-8,dark);
- for k in 0..h/26{let yy=y+8+k as i32*26;rect(a,p.x-6,yy,12,3,dark);if p.kind==SPRING{rect(a,p.x-4,yy-6,8,3,W);rect(a,p.x-2,yy-9,4,3,W)}if p.kind==CRUMBLE{rect(a,p.x-3,yy-12,2,12,dark);rect(a,p.x+2,yy,2,9,dark);}}
+ for k in 0..h/13{let yy=y+5+k as i32*13;rect(a,p.x-6,yy,12,2,dark);
+ if p.kind==NORMAL{let bx=p.x+if k%2==0{-1}else{3};rect(a,bx,yy+2,2,9,dark);rect(a,p.x-6,yy+2,8,2,bright);}
+ if p.kind==BELT{let f=((g.t/2+k as u32)%3)as i32;rect(a,p.x-4,yy+3+f,8,2,bright);rect(a,p.x-2,yy+1+f,4,2,W);}
+if p.kind==SPRING{rect(a,p.x-4,yy-6,8,3,W);rect(a,p.x-2,yy-9,4,3,W)}if p.kind==CRUMBLE{rect(a,p.x-3,yy-12,2,12,dark);rect(a,p.x+2,yy,2,9,dark);}}
  if p.kind==SPIKES{for j in 0..3{for k in 0..6{let w=12-k*2;rect(a,p.x+9,y+4+j*13+k*2,w as u16,2,0xe71c);rect(a,p.x-9-w,y+4+j*13+k*2,w as u16,2,0xe71c);}}}
+ if p.kind==ROTATING{
+ let side=g.rot_side(i);let edge=p.x+side*9;
+ for k in 0..h/17{let yy=y+5+k as i32*17;for j in 0..5{let w=12-2*j;let x=if side>0{edge}else{edge-w};rect(a,x,yy+j*2,w as u16,2,0xdedb);}}
+ for k in 0..h/28{let yy=y+8+k as i32*28;disc(a,p.x,yy,4,0x3186);rect(a,p.x-2,yy-2,4,4,W);}
+ }
+ if p.kind==BALL{let(bx,bh)=g.ball(p,i);let by=330-(bh-g.cam);let ay=y+h as i32/2;for k in 0..12{let xx=p.x+(bx-p.x)*k/12;let yy=ay+(by-ay)*k/12;rect(a,xx-2,yy-2,4,4,0x8410);}
+ disc(a,bx,by,13,0x2104);disc(a,bx,by,10,0x632c);disc(a,bx-3,by-4,4,0x9cf3);
+ let dx=[0,9,13,9,0,-9,-13,-9];let dy=[-13,-9,0,9,13,9,0,-9];
+ for k in 0..8{let j=(k+(g.t/4)as usize)%8;let xx=bx+dx[j];let yy=by+dy[j];rect(a,xx-3,yy-3,6,6,0xc638);rect(a,xx+dx[j]/3-1,yy+dy[j]/3-1,3,3,W);}
+ }
+ if p.kind==ELECTRIC&&g.electric_warn(i){rect(a,p.x-6,y+4,12,7,0xffe0);rect(a,p.x-6,y+h as i32-11,12,7,0xffe0);}
  if p.kind==ELECTRIC&&g.live_electric(i){for j in 0..h/10{let yy=y+j as i32*10;let n=((g.t+j as u32*3)%3)as i32;rect(a,p.x-15+n*2,yy,5,6,0xffe0);rect(a,p.x+11-n*2,yy+2,5,6,W);}}
  if p.kind==SAW{let(x,h)=g.saw(p,i);let yy=330-(h-g.cam);disc(a,x,yy,13,0xd69a);disc(a,x,yy,6,0x3186);for j in 0..8{let dx=[0,10,14,10,0,-10,-14,-10][(j+(g.t/3)as usize)%8];let dy=[-14,-10,0,10,14,10,0,-10][(j+(g.t/3)as usize)%8];rect(a,x+dx-3,yy+dy-3,6,6,W);}}
  if i>0&&i%6==0{let c=if g.checkpoint>=i{0x77e0}else{GOLD};rect(a,p.x-3,y-20,3,20,W);rect(a,p.x,y-20,17,11,c);rect(a,p.x+13,y-16,7,4,c);}
@@ -208,18 +231,19 @@ fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g.cam);
  for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
  if g.wall==0{for j in 1..4{let xx=g.x-g.vx*j;let yy=330-(g.h-g.cam)+g.vy*j;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
  if g.safe==0||g.t%4<2{actor(a,g.x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
- big_score(a,g.score());present_frame(a);
- if g.cam==0&&g.peak<45{txt(a,393,"Нажми для прыжка",W);}if g.checkpoint>g.continued{txt(a,75,"ЧЕКПОИНТ",0xffe0);}
+ big_score(a,g.score());if g.score_flash>0{rect(a,210,72,46,3,GOLD);}present_frame(a);
+ let mut hud=Line::new();let _=write!(hud,"{}",g.coins);a.rect(293,83,12,12,GOLD);a.text(312,81,hud.s(),W);
+ if g.cam==0&&g.peak<45{txt(a,393,"Нажми для прыжка",W);}if g.checkpoint>g.continued{txt(a,104,"ЧЕКПОИНТ",0xffe0);}
  a.show();
 }
-fn menu(a:&Api,s:&Save){backdrop(a,s,0);txt(a,58,"WALL JUMP",W);actor(a,233,132,s.skin,1,0,0,0);number(a,175,"Рекорд",s.best);number(a,197,"Монеты",s.cash);btn(a,229,"ИГРАТЬ",GOLD);btn(a,277,"СКИНЫ",0x9e7f);btn(a,325,"КАРТЫ",0x7ef0);txt(a,383,"Нажми - прыгай",W);a.show()}
-fn shop(a:&Api,s:&Save,skin:bool,i:usize){backdrop(a,s,0);txt(a,55,if skin{"СКИНЫ"}else{"КАРТЫ"},W);number(a,80,"Монеты",s.cash);
- if skin{actor(a,233,170,i,1,0,0,0);actor(a,148,170,(i+SKIN_COUNT-1)%SKIN_COUNT,1,0,0,0);actor(a,318,170,(i+1)%SKIN_COUNT,1,0,0,0);txt(a,214,SKIN_NAMES[i],W);}else{let(_,bg,mid,edge)=MAPS[i];a.rect(133,130,200,75,bg);a.rect(144,140,28,55,mid);a.rect(294,140,28,55,edge);txt(a,214,MAPS[i].0,W);}
+fn menu(a:&Api,s:&Save){checker(a);menu_title(a,49,"WALL KICKERS");card(a,173,85,120,84,true);actor(a,233,126,s.skin,1,0,0,0);number(a,177,"Рекорд",s.best);number(a,199,"Монеты",s.cash);btn(a,229,"ИГРАТЬ",GOLD);btn(a,277,"ПЕРСОНАЖИ",0x9e7f);btn(a,325,"ЛОКАЦИИ",0x7ef0);txt(a,383,"Нажми - прыгай",W);a.show()}
+fn shop(a:&Api,s:&Save,skin:bool,i:usize){checker(a);menu_title(a,55,if skin{"ПЕРСОНАЖИ"}else{"ЛОКАЦИИ"});number(a,80,"Монеты",s.cash);
+ if skin{card(a,196,129,74,80,true);card(a,120,142,56,56,false);card(a,290,142,56,56,false);actor(a,233,170,i,1,0,0,0);actor(a,148,170,(i+SKIN_COUNT-1)%SKIN_COUNT,1,0,0,0);actor(a,318,170,(i+1)%SKIN_COUNT,1,0,0,0);txt(a,214,SKIN_NAMES[i],W);}else{let(_,bg,mid,edge)=MAPS[i];a.rect(133,130,200,75,bg);a.rect(144,140,28,55,mid);a.rect(294,140,28,55,edge);txt(a,214,MAPS[i].0,W);}
  let mut b=Line::new();let _=write!(b,"<  {} / {}  >",i+1,if skin{SKIN_COUNT}else{10});txt(a,249,b.s(),W);
  let unlocked=if skin{true}else{s.maps&(1<<i)!=0};let selected=if skin{s.skin==i}else{s.map==i};
  if selected{btn(a,287,"ВЫБРАН",0x7ef0)}else if unlocked{btn(a,287,"ВЫБРАТЬ",GOLD)}else{let mut l=Line::new();let _=write!(l,"КУПИТЬ {}",if skin{5+i*3}else{10+i*5});btn(a,287,l.s(),GOLD)}
  btn(a,338,"НАЗАД",0xbdf7);a.show()}
-fn end(a:&Api,s:&Save,g:&Run){backdrop(a,s,g.cam);txt(a,95,"ИГРА ОКОНЧЕНА",W);number(a,135,"Высота",g.score());number(a,163,"Рекорд",s.best);number(a,191,"Монеты +",g.coins);btn(a,224,"ЕЩЁ РАЗ",GOLD);if g.checkpoint>g.continued{btn(a,272,"ЧЕКПОИНТ",0x7ef0);}btn(a,320,"МЕНЮ",0xbdf7);a.show()}
+fn end(a:&Api,s:&Save,g:&Run){checker(a);menu_title(a,95,"ИГРА ОКОНЧЕНА");number(a,135,"Очки",g.score());number(a,163,"Рекорд",s.best);number(a,191,"Монеты +",g.coins);btn(a,224,"ЕЩЁ РАЗ",GOLD);if g.checkpoint>g.continued{btn(a,272,"ЧЕКПОИНТ",0x7ef0);}btn(a,320,"МЕНЮ",0xbdf7);a.show()}
 fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut idx=0usize;let mut g=Run::new(a.now(),s.map);let mut next=a.now();let mut render_at=next; a.keep_screen_on(true);menu(a,&s);
  loop{let wait=if mode==1{(next.wrapping_sub(a.now())as i32).max(0)as u32}else{u32::MAX};if let Some(e)=a.event(wait){match e.kind{
  BUTTON=>{if mode==1{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());}s.save(a);a.keep_screen_on(false);return 0;},
@@ -229,7 +253,7 @@ fn main(a:&'static Api)->i32{let mut s=Save::load(a);let mut mode=0u8;let mut id
  TOUCH_DOWN=>{let y=e.y;match mode{
  0=>{if (229..269).contains(&y){g=Run::new(a.now(),s.map);mode=1;next=a.now();render_at=next;}else if (277..317).contains(&y){mode=2;idx=s.skin;shop(a,&s,true,idx);}else if (325..365).contains(&y){mode=3;idx=s.map;shop(a,&s,false,idx);}},
  1=>g.jump(),
- 2|3=>{let is_skin=mode==2;let n=if is_skin{SKIN_COUNT}else{10};if (235..280).contains(&y){idx=(idx+if e.x<233{n-1}else{1})%n;}else if (287..327).contains(&y){if is_skin{s.skin=idx;s.save(a);}else{let bit=1u32<<idx;let price=(10+idx*5)as u32;let owned=s.maps&bit!=0;if owned||s.cash>=price{if !owned{s.cash-=price;}s.maps|=bit;s.map=idx;s.save(a);}}}else if (338..378).contains(&y){mode=0;menu(a,&s);continue}shop(a,&s,is_skin,idx);},
+ 2|3=>{let is_skin=mode==2;let n=if is_skin{SKIN_COUNT}else{10};if (235..280).contains(&y)||((130..205).contains(&y)&&(e.x<190||e.x>275)){idx=(idx+if e.x<233{n-1}else{1})%n;}else if (287..327).contains(&y){if is_skin{s.skin=idx;s.save(a);}else{let bit=1u32<<idx;let price=(10+idx*5)as u32;let owned=s.maps&bit!=0;if owned||s.cash>=price{if !owned{s.cash-=price;}s.maps|=bit;s.map=idx;s.save(a);}}}else if (338..378).contains(&y){mode=0;menu(a,&s);continue}shop(a,&s,is_skin,idx);},
  4=>{if (224..264).contains(&y){g=Run::new(a.now(),s.map);next=a.now();render_at=next;mode=1;}else if (272..312).contains(&y)&&g.revive(){g.coins=0;next=a.now();render_at=next;mode=1;}else if (320..360).contains(&y){mode=0;menu(a,&s);}},_=>{}
  }},_=>{}}}
  if mode==1&&(a.now().wrapping_sub(next)as i32)>=0{let mut steps=0;while (a.now().wrapping_sub(next)as i32)>=0&&steps<4&&!g.dead{g.step();next=next.wrapping_add(25);steps+=1;}if g.dead{s.cash=s.cash.saturating_add(g.coins);s.best=s.best.max(g.score());s.save(a);mode=4;end(a,&s,&g);}else if (a.now().wrapping_sub(render_at)as i32)>=0{draw(a,&s,&g);render_at=a.now().wrapping_add(40);}if steps==4&&(a.now().wrapping_sub(next)as i32)>=0{next=a.now().wrapping_add(25);}}
