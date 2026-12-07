@@ -9,7 +9,7 @@ use core::fmt::Write;
 cmf_wp2_app::entry!(main);
 cmf_wp2_app::app_icon!();
 const SIZE:usize=233;const BAND:usize=8;
-const PAL:[u16;32]=[0x0000,0xffff,0x9edf,0x65bb,0x3c91,0x214d,0x1950,0x2965,0x630c,0x9cf3,0xc618,0xf5d0,0xfeb7,0x18a3,0x2a9a,0x1bd5,0x03cd,0x04d9,0x05ff,0x7eff,0xfde0,0xfaa0,0x7548,0x3ca5,0xb69a,0xc984,0xfbb9,0x7a0f,0x4210,0x0ae5,0x4c9b,0x9dbd];
+const PAL:[u16;40]=[0x0000,0xffff,0x9edf,0x65bb,0x3c91,0x214d,0x1950,0x2965,0x630c,0x9cf3,0xc618,0x9bc0,0xe5c0,0x2920,0x2a9a,0x1bd5,0x03cd,0x04d9,0x05ff,0x7eff,0xfde0,0xfaa0,0x7548,0x3ca5,0xb69a,0xc984,0xfbb9,0x7a0f,0x4210,0x0ae5,0x4c9b,0x9dbd,0x21fd,0x43fe,0x65ff,0x86ff,0xa77f,0xded8,0x5249,0x736c];
 static mut F:[u8;SIZE*SIZE]=[0;SIZE*SIZE];static mut OUT:[u16;466*BAND]=[0;466*BAND];static mut HASH:[u32;59]=[0;59];static mut VALID:bool=false;
 fn invalidate(){unsafe{VALID=false;}}
 fn rect(x:i32,y:i32,w:i32,h:i32,c:u8){let l=x.clamp(0,233);let r=(x+w).clamp(0,233);let t=y.clamp(0,233);let b=(y+h).clamp(0,233);if l>=r||t>=b{return}unsafe{let p=core::ptr::addr_of_mut!(F).cast::<u8>();for j in t..b{core::ptr::write_bytes(p.add(j as usize*SIZE+l as usize),c,(r-l)as usize);}}}
@@ -24,14 +24,39 @@ fn button(x:i32,y:i32,w:i32,h:i32,s:&str,on:bool){rect(x+2,y+2,w,h,0);rect(x,y,w
 fn screen(v:V,g:&Game)->(i32,i32){((v.x-g.cam)as i32,(v.y-g.cam_y)as i32)}
 fn body_screen(g:&Game,i:usize)->(i32,i32){let axis=g.p[2].sub(g.p[1]).unit();let side=V::new(-axis.y,axis.x);let d=g.p[i].sub(g.p[1]);let width=d.x*side.x+d.y*side.y;let c=[1.,0.92,0.71,0.38,0.,-0.38,-0.71,-0.92,-1.,-0.92,-0.71,-0.38,0.,0.38,0.71,0.92][(g.twist_phase as usize/64)%16];screen(g.p[i].add(side.mul(width*(c-1.))),g)}
 fn limb(g:&Game,a:usize,b:usize,r:i32,c:u8){let(x,y)=body_screen(g,a);let(xx,yy)=body_screen(g,b);line(x,y,xx,yy,r+1,13);line(x,y,xx,yy,r,c);}
-fn gymnast(g:&Game,outfit:u8){let shirt=[14,21,23,27,30][outfit as usize%5];limb(g,1,4,3,11);limb(g,4,6,3,12);limb(g,2,8,4,7);limb(g,8,10,3,9);limb(g,1,2,6,shirt);limb(g,2,7,4,8);limb(g,7,9,3,10);limb(g,1,3,3,12);limb(g,3,5,3,12);limb(g,1,0,3,12);let(x,y)=body_screen(g,0);disc(x,y,7,13);disc(x,y,6,12);rect(x-5,y-5,10,3,7);if g.twist_phase<256||g.twist_phase>768{rect(x+2,y-1,2,2,13);}else{rect(x-3,y-1,2,2,13);}for i in [9,10]{let(x,y)=body_screen(g,i);rect(x-4,y-2,8,5,13);rect(x-3,y-1,6,3,1);}}
-fn world(g:&Game){let m=engine::mode(g.map);let sky=if g.map==1{31}else if g.map==10{3}else if m==2{2}else{2};rect(0,0,233,233,sky);rect(0,0,233,45,3);rect(0,45,233,40,2);for i in 0..6{let x=(i*55-(g.cam as i32/3)).rem_euclid(330)-40;let y=if g.map==10{60+i%3*15}else{90+i%4*9};if g.map==10||g.map==1{rect(x,y,35,130,if g.map==10{31}else{24});for j in 0..5{rect(x+5,y+j*12+5,7,5,10);rect(x+20,y+j*12+5,7,5,10);}}else{disc(x,y,24,31);rect(x-7,y,14,110,31);}}
- let base=if m==0{167}else{190};let floor=base-g.cam_y as i32;if m!=2{rect(0,floor,233,233-floor,23);rect(0,floor,233,4,22);for i in 0..12{let x=(i*24-g.cam as i32).rem_euclid(288)-24;rect(x,floor+8,18,2,22);}}else{let y=165-g.cam_y as i32;rect(0,y,233,233-y,17);rect(0,y,233,3,19);for i in 0..10{rect((i*27+g.tick as i32/2).rem_euclid(260)-20,y+12+i%3*9,15,2,18);}}
- for j in 0..6{let p=engine::platform(g.map,j,g.tick);let x=(p.x-g.cam)as i32;let y=(p.y-g.cam_y)as i32;if x>250||x+(p.w as i32)< -10{continue}rect(x+3,y+3,p.w as i32,12,7);rect(x,y,p.w as i32,if m==2{5}else{11},if p.kind==1{14}else{8});rect(x,y,p.w as i32,3,if p.kind==1{19}else{10});if p.kind==1{line(x+4,y+5,x+14,y+17,1,8);line(x+p.w as i32-4,y+5,x+p.w as i32-14,y+17,1,8);}else if p.kind==2{line(x,y+12,x+p.w as i32,y,2,9);}}
- if m==0{for j in 0..6{let b=engine::bar(g.map,j,g.tick);let(x,y)=screen(b,g);if x< -30||x>263{continue}line(x-10,y,x-10,floor,2,7);line(x+10,y,x+10,floor,2,8);line(x-10,y,x+10,y,2,13);line(x-10,y-1,x+10,y-1,1,10);disc(x,y,3,if g.grip==j as i32{20}else{9});}}
+fn metal(g:&Game,a:usize,b:usize,r:i32){let(x,y)=body_screen(g,a);let(xx,yy)=body_screen(g,b);line(x,y,xx,yy,r+1,13);line(x,y,xx,yy,r,11);line(x-1,y-1,xx-1,yy-1,(r-1).max(1),12);line(x-1,y-2,xx-1,yy-2,0,20);}
+fn gymnast(g:&Game,outfit:u8){
+ let (cx,cy)=body_screen(g,1);let (hx,hy)=body_screen(g,2);
+ let axis=g.p[2].sub(g.p[1]).unit();let side=V::new(-axis.y,axis.x);
+ let q=(g.twist_phase as usize/64)%16;let width=[9,8,6,4,3,4,6,8,9,8,6,4,3,4,6,8][q];
+ metal(g,1,4,3);metal(g,4,6,2);metal(g,2,8,3);metal(g,8,10,2);
+ // Rectangular rotating torso, with contrasting face and edge to mimic the metallic mannequin.
+ let color=[11,21,23,27,30][outfit as usize%5];
+ for j in 0..=20{let x=cx+(hx-cx)*j/20;let y=cy+(hy-cy)*j/20;let w=width-if j>17{1}else{0};let dx=(side.x*w as f32)as i32;let dy=(side.y*w as f32)as i32;
+ line(x-dx,y-dy,x+dx,y+dy,1,13);line(x-dx+side.x as i32,y-dy+side.y as i32,x+dx-side.x as i32,y+dy-side.y as i32,0,if j<2{20}else{color});
+ if j>2&&j<18{line(x-dx,y-dy,x-dx+(side.x*3.)as i32,y-dy+(side.y*3.)as i32,0,12);}
+ }
+ metal(g,2,7,3);metal(g,7,9,2);metal(g,1,3,3);metal(g,3,5,2);
+ let(x,y)=body_screen(g,0);disc(x,y,7,13);disc(x,y,6,11);disc(x-1,y-1,4,12);disc(x-2,y-2,2,20);
+ for i in [9,10]{let (x,y)=body_screen(g,i);let j=if i==9{7}else{8};let(kx,ky)=body_screen(g,j);let d=V::new((x-kx)as f32,(y-ky)as f32).unit();let xx=x+(-d.y*7.)as i32;let yy=y+(d.x*7.)as i32;line(x,y,xx,yy,3,13);line(x-1,y-1,xx-1,yy-1,1,12);}
+}
+fn world(g:&Game){let m=engine::mode(g.map);
+ for j in 0..10{let c=32+(j/2)as u8;rect(0,j*24,233,24,c);}
+ for i in 0..9{let x=(i*53-g.cam as i32/5).rem_euclid(477)-35;let y=12+(i*37)%101-(g.cam_y as i32/6);rect(x,y,18+i%3*6,3,35);rect(x+4,y-2,12,4,36);rect(x+10,y-4,10,4,36);rect(x-4,y+2,12,2,34);}
+ let base=if m==0{167}else{190};let floor=base-g.cam_y as i32;
+ if m==0{
+ // Raised grey platforms and white posts, like the footage. Draw only the nearby section.
+ let j0=g.near_bar();
+ for j in j0.saturating_sub(3)..=j0+4{let b=engine::bar(g.map,j,g.tick);let(x,y)=screen(b,g);
+ if j%3!=1{let gy=floor-((j%3)as i32)*15;rect(x-38,gy,76,233-gy,38);line(x-38,gy,x+37,gy,1,39);rect(x-38,gy,4,233-gy,8);line(x-26,gy+4,x+5,gy+9,1,28);}
+ rect(x-3,y,7,(floor-y).max(0),37);rect(x+2,y,2,(floor-y).max(0),9);line(x-11,y+5,x+9,y-8,2,28);line(x-11,y+4,x+9,y-9,0,9);if g.grip==j as i32{disc(x,y,2,11);}
+ }
+ }else if m==2{let y=165-g.cam_y as i32;rect(0,y,233,233-y,17);rect(0,y,233,3,19);for i in 0..10{rect((i*27+g.tick as i32/2).rem_euclid(260)-20,y+12+i%3*9,15,2,18);}}
+ else{rect(0,floor,233,233-floor,38);rect(0,floor,233,3,39);}
+ if m!=0{for j in 0..6{let p=engine::platform(g.map,j,g.tick);let x=(p.x-g.cam)as i32;let y=(p.y-g.cam_y)as i32;if x>250||x+(p.w as i32)< -10{continue}rect(x+3,y+3,p.w as i32,12,28);rect(x,y,p.w as i32,if m==2{5}else{11},38);rect(x,y,p.w as i32,3,39);}}
  if g.splash>0{let(x,y)=screen(g.p[2],g);let t=(45-g.splash)as i32;for j in 0..9{let d=j-4;disc(x+d*(5+t/4),y-t/2+d.abs()*3,2,1);}}
 }
-fn draw(a:&Api,g:&Game,outfit:u8,slow:bool){world(g);gymnast(g,outfit);rect(68,9,97,24,5);num(116,12,if engine::mode(g.map)==0{"GRABS"}else{"SCORE"},g.score,1,1);num(116,22,"FLIPS",g.flips,1,20);num(116,35,"TWISTS",g.twists,1,1);button(31,178,55,29,"ARCH",g.pose==2);button(89,178,55,29,if g.can_release(){"LET GO"}else{"TWIST"},g.twisting);button(147,178,55,29,"TUCK",g.pose==1);let _=slow;if g.dead{rect(59,82,115,42,5);text(116,88,"TRY AGAIN",2,1);text(116,107,"TAP TO RETRY",1,20);}if g.water>0{rect(78,56,77,15,5);text(116,60,if g.water==3{"CLEAN DIVE"}else if g.water==2{"SPLASH"}else{"FLOP"},1,1);}show(a);}
+fn draw(a:&Api,g:&Game,outfit:u8,slow:bool){world(g);gymnast(g,outfit);rect(52,12,129,23,36);num(116,15,if engine::mode(g.map)==0{"REGRABS"}else{"SCORE"},g.score,1,13);num(86,25,"F",g.flips,1,13);num(149,25,"T",g.twists,1,13);button(31,178,55,29,"ARCH",g.pose==2);button(89,178,55,29,if g.can_release(){"LET GO"}else{"TWIST"},g.twisting);button(147,178,55,29,"TUCK",g.pose==1);let _=slow;if g.dead{rect(59,82,115,42,5);text(116,88,"TRY AGAIN",2,1);text(116,107,"TAP TO RETRY",1,20);}if g.water>0{rect(78,56,77,15,5);text(116,60,if g.water==3{"CLEAN DIVE"}else if g.water==2{"SPLASH"}else{"FLOP"},1,1);}show(a);}
 fn menu(a:&Api,best:u32,outfit:u8){rect(0,0,233,233,5);for j in 0..12{rect(0,j*20,233,10,6);}text(116,30,"NOOMI",3,1);text(116,54,"GYM",3,20);let mut g=Game::new(0);g.cam=-54.;g.cam_y=25.;for j in 0..11{g.p[j].y-=2.;}gymnast(&g,outfit);num(116,118,"BEST",best,1,20);button(58,133,117,22,"BARS",false);button(58,160,117,22,"TUMBLING",false);button(58,187,117,22,"WATER",false);button(76,214,81,12,"OUTFIT",false);show(a);}
 fn maps(a:&Api,m:u8,i:usize){rect(0,0,233,233,5);text(116,28,match m{0=>"BARS",1=>"TUMBLING",_=>"WATER"},2,1);let g=Game::new(i);rect(30,55,173,95,6);for j in 0..4{let p=engine::platform(i,j,0);let x=40+j as i32*39;let y=98+(p.y as i32%22);rect(x,y,p.w.min(30.)as i32,5,10);if m==0{rect(x,74+j as i32%2*10,17,3,20);rect(x+7,76,2,40,8);}}let _=g;text(116,126,engine::MAP_NAMES[i],1,1);button(39,151,44,24,"PREV",false);button(150,151,44,24,"NEXT",false);button(66,181,101,23,"PLAY",true);button(78,210,77,15,"BACK",false);show(a);}
 fn pause(a:&Api,g:&Game){rect(0,0,233,233,5);text(116,39,"PAUSE",3,1);num(116,78,"SCORE",g.score,2,20);button(57,110,119,25,"CONTINUE",true);button(57,143,119,25,"RESTART",false);button(57,176,119,25,"MENU",false);show(a);}
