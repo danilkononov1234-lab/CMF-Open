@@ -107,27 +107,38 @@ impl Save{
 // Fixed 60 Hz simulation, velocities are Q8 pixels per tick. Hazard clock retains 40 Hz timing.
 fn advance_clock(deadline:u32,phase:&mut u32)->u32{*phase+=2;let dt=if *phase>=3{*phase-=3;17}else{16};deadline.wrapping_add(dt)}
 const SPACING:i32=96;
-const EDGE_L:i32=48;const EDGE_R:i32=418;
+const VIEW_L:i32=155;const VIEW_R:i32=311;
 const GRAVITY:i32=132;
 const WALL_HALF:i32=9;
 const BODY_HALF:i32=15;
 const NORMAL:u32=0; const SPIKES:u32=1; const ELECTRIC:u32=2;
 const SPRING:u32=3; const CRUMBLE:u32=4; const MOVING:u32=5; const SAW:u32=6; const ROTATING:u32=7; const BALL:u32=8; const BELT:u32=9;
 struct Pole{x:i32,lo:i32,hi:i32,kind:u32}
-struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32,last_scored:i32,fx:i32,fy:i32,sub:u32,shield:bool,pickup:i32,banked_score:u32,fps:u32,coin_flash:i32,jump_fx:i32,sfx:u8,checkpoint_score:u32,checkpoint_h:i32,checkpoint_side:i32}
+struct Run{x:i32,h:i32,vx:i32,vy:i32,wall:i32,grip:i32,flip:bool,hold:bool,cam:i32,peak:i32,seed:u32,map:usize,coins:u32,last:i32,t:u32,spin:i32,dead:bool,age:i32,slide:i32,buffer:i32,broken:[i32;8],break_at:usize,checkpoint:i32,continued:i32,safe:i32,score_flash:i32,shown_score:u32,last_scored:i32,fx:i32,fy:i32,sub:u32,shield:bool,pickup:i32,banked_score:u32,fps:u32,coin_flash:i32,jump_fx:i32,sfx:u8,checkpoint_score:u32,checkpoint_h:i32,checkpoint_side:i32,cam_x:i32}
 impl Run{
- fn new(seed:u32,map:usize)->Self{let mut g=Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0,last_scored:0,fx:0,fy:0,sub:0,shield:false,pickup:0,banked_score:0,fps:0,coin_flash:0,jump_fx:0,sfx:0,checkpoint_score:0,checkpoint_h:0,checkpoint_side:1};let p=g.pole(0);g.wall=g.side(0);g.x=p.x+g.wall*(WALL_HALF+BODY_HALF);g}
+ fn new(seed:u32,map:usize)->Self{let mut g=Self{x:128,h:36,vx:0,vy:0,wall:1,grip:0,flip:false,hold:false,cam:0,peak:0,seed,map,coins:0,last:-1,t:0,spin:0,dead:false,age:0,slide:0,buffer:0,broken:[-1;8],break_at:0,checkpoint:0,continued:0,safe:0,score_flash:0,shown_score:0,last_scored:0,fx:0,fy:0,sub:0,shield:false,pickup:0,banked_score:0,fps:0,coin_flash:0,jump_fx:0,sfx:0,checkpoint_score:0,checkpoint_h:0,checkpoint_side:1,cam_x:0};let p=g.pole(0);g.wall=g.side(0);g.x=p.x+g.wall*(WALL_HALF+BODY_HALF);g}
  fn side(&self,i:i32)->i32{if (i as u32^self.seed)&1==0{1}else{-1}}
+ // A continuous, seeded route winds sideways over many screens.
+ fn path_center(&self,i:i32)->i32{
+ let i=i.max(0);let segment=i/48;let f=i%48;
+ let a=if segment==0{0}else{(mix(self.seed^((segment as u32).wrapping_mul(0x9e3779b9)))%561)as i32-280};
+ let b=(mix(self.seed^(((segment+1)as u32).wrapping_mul(0x9e3779b9)))%561)as i32-280;
+ 233+a+(b-a)*f/48
+ }
+ fn update_camera_x(&mut self){
+ let x=self.x-self.cam_x;let delta=if x<VIEW_L{x-VIEW_L}else if x>VIEW_R{x-VIEW_R}else{0};
+ if delta!=0{self.cam_x+=if delta>0{(delta+2)/3}else{(delta-2)/3};}
+ }
  fn pole(&self,i:i32)->Pole{
  let q=mix(self.seed^(i as u32).wrapping_mul(973733)^(self.map as u32).wrapping_mul(7919));
  let gap=[158,164,150,162,148,154,160,150,156,154,152][self.map]+((q>>20)%17)as i32-8;
- let center=233+((q>>9)%21)as i32-10;
+ let center=self.path_center(i)+((q>>9)%17)as i32-8;
  let x=center-self.side(i)*gap/2;
  let lo=if i==0{-65+(q%23)as i32}else{i*SPACING-65+(q%17)as i32};
  let hi=if i==0{115+((q>>16)%18)as i32}else{lo+if q%4==0{175+((q>>16)%30)as i32}else{137+((q>>16)%27)as i32}};
  // Introduce each hazard at a readable pace; keep checkpoint walls safe.
  // Specials are isolated: each has an ordinary landing wall immediately before and after it.
- let kind=if i<3||i%3!=(self.seed%3)as i32{NORMAL}else if i<7{if q%4==0{SPRING}else{NORMAL}}else{match (q>>4)%16{0=>SPIKES,1=>ELECTRIC,2|3|10=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
+ let kind=if i<4||i%3!=(self.seed%3)as i32{NORMAL}else if i<12{match q%8{0=>SPRING,1=>MOVING,_=>NORMAL}}else{match (q>>4)%20{0=>SPIKES,1=>ELECTRIC,2|3|10=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
  let x=x+if kind==MOVING{let p=(self.t as i32+i*13).rem_euclid(72);(if p<36{p}else{72-p})-18}else{0};
  Pole{x,lo,hi,kind}
  }
@@ -137,7 +148,7 @@ impl Run{
  fn spring_launch(&mut self,i:i32){let p=self.pole(i);let next=self.pole(i+1);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.launch(dir,true);self.h=self.h.clamp(p.lo+8,p.hi-8);let tx=next.x+self.side(i+1)*(WALL_HALF+BODY_HALF);let distance=(tx-self.x).abs();let ticks=((distance*256+2149)/2150).clamp(8,28);let target=self.h.clamp(next.lo+16,next.hi-16);let rise=target-self.h;self.vy=((rise*256+GRAVITY*ticks*(ticks-1)/2)/ticks).clamp(900,3150);self.grip=i;self.safe=self.safe.max(18);}
  fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.vx=d*1850;self.vy=1150;self.sfx=2;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
  fn release(&mut self){self.hold=false;if self.vy>2480&&self.age<6&&self.spin==0{self.vy=2480}}
- fn coin(&self,row:i32)->i32{175+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
+ fn coin(&self,row:i32)->i32{self.path_center(row)-58+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
  fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<40}
  fn electric_warn(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112>=96}
  fn rot_side(&self,i:i32)->i32{if (self.t.wrapping_add((i as u32).wrapping_mul(11)))/48%2==0{1}else{-1}}
@@ -153,7 +164,7 @@ impl Run{
  (p.kind==BALL&&{let(x,y)=self.ball(p,i);let dx=self.x-x;let dy=self.h-y;dx.abs()<29&&dy.abs()<29&&dx*dx+dy*dy<29*29})
  }
  fn take_hit(&mut self){if self.safe>0{return}if self.shield{self.shield=false;self.safe=75;self.sfx=6;}else{self.dead=true;self.sfx=7;}}
- fn revive(&mut self)->bool{if self.checkpoint<=self.continued{return false}let i=self.checkpoint;let p=self.pole(i);let dir=self.checkpoint_side;self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.h=self.checkpoint_h.clamp(p.lo+5,p.hi-5);self.wall=dir;self.grip=i;self.cam=(self.h-96).max(0);self.vx=0;self.vy=0;self.spin=0;self.flip=false;self.dead=false;self.safe=48;self.fx=0;self.fy=0;self.continued=i;self.buffer=0;self.slide=0;self.hold=false;true}
+ fn revive(&mut self)->bool{if self.checkpoint<=self.continued{return false}let i=self.checkpoint;let p=self.pole(i);let dir=self.checkpoint_side;self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.h=self.checkpoint_h.clamp(p.lo+5,p.hi-5);self.wall=dir;self.grip=i;self.cam=(self.h-96).max(0);self.cam_x=self.x-233;self.vx=0;self.vy=0;self.spin=0;self.flip=false;self.dead=false;self.safe=48;self.fx=0;self.fy=0;self.continued=i;self.buffer=0;self.slide=0;self.hold=false;true}
  fn step(&mut self){if self.dead{return}self.sub+=2;if self.sub>=3{self.sub-=3;self.t=self.t.wrapping_add(1);}self.age=self.age.saturating_add(1);if self.safe>0{self.safe-=1}if self.coin_flash>0{self.coin_flash-=1}if self.jump_fx>0{self.jump_fx-=1}
  if self.spin>0{self.spin+=1;if self.spin>18{self.spin=0}}
  if self.wall!=0{
@@ -182,10 +193,10 @@ impl Run{
  if self.buffer>0{if self.flip&&self.age>=4&&self.wall==0&&self.hold{self.jump();}else{self.buffer-=1;}}
  self.peak=self.peak.max(self.h);if self.score_flash>0{self.score_flash-=1;}let target=(self.h-90).max(0);if target>self.cam{self.cam+=(target-self.cam+5)/6}
  if row>0&&row>self.last&&(self.h-row*SPACING-45).abs()<19&&(self.x-self.coin(row)).abs()<20{self.coins=self.coins.saturating_add(1);self.last=row;self.coin_flash=20;self.sfx=5;}
- if row>=9&&row%9==0&&row>self.pickup&&(self.h-row*SPACING-76).abs()<24&&(self.x-233).abs()<24{self.shield=true;self.pickup=row;self.coin_flash=20;self.sfx=6;}
- // Screen edges are soft bumpers, never a death condition.
- if self.x<=EDGE_L||self.x>=EDGE_R{let d=if self.x<=EDGE_L{1}else{-1};self.x=self.x.clamp(EDGE_L,EDGE_R);self.fx=0;self.wall=0;self.vx=d*self.vx.abs().clamp(1450,2050);self.vy=self.vy.max(900);self.flip=true;self.age=0;self.safe=self.safe.max(12);self.sfx=3;}
- if self.h<self.cam-178||self.h< -65{self.dead=true;self.sfx=7;}
+ if row>=9&&row%9==0&&row>self.pickup&&(self.h-row*SPACING-76).abs()<24&&(self.x-self.path_center(row)).abs()<24{self.shield=true;self.pickup=row;self.coin_flash=20;self.sfx=6;}
+ // The screen is only a viewport, never a physical boundary.
+ self.update_camera_x();
+ if self.h<self.cam-188||self.h< -65{self.dead=true;self.sfx=7;}
  }
  fn score(&self)->u32{self.shown_score}
 }
@@ -205,17 +216,17 @@ fn palette(map:usize)->(u16,u16,u16,u16,u16){match map{
 8=>(0xfbd7,0xff3b,0xdb16,0xb2af,0xf536),
 10=>(0xeaf0,0xfddc,0xae7e,0x3c19,0x769f),_=>(0x080a,0xd2b4,0x3918,0x0805,0x067f)}}
 // Parallax scenery is anchored in world space. Each biome has distinct silhouettes.
-fn backdrop(a:&Api,s:&Save,cam:i32,seed:u32){
+fn backdrop(a:&Api,s:&Save,g:&Run){let cam=g.cam;let seed=g.seed;let cx=g.cam_x;
  let(top,bottom,far,dark,light)=palette(s.map);
  for i in 0..12{rect(a,0,i*39,466,39,blend(top,bottom,(i*32/12)as u32));}
  // Distant sky elements and silhouettes.
- for i in 0..5{let q=mix(seed^(i as u32*691+123));let x=(q%466)as i32;let y=(i*109+cam/8).rem_euclid(545)-36;
+ for i in 0..5{let q=mix(seed^(i as u32*691+123));let x=((q%546)as i32-cx/8).rem_euclid(546)-40;let y=(i*109+cam/8).rem_euclid(545)-36;
  match s.map{
  4|9=>{rect(a,x,y,4,4,W);rect(a,x+35,y+23,3,3,far);if i==0{disc(a,x,y,25,far);rect(a,x-28,y+4,56,4,light);}},
  5=>{for k in 0..3{let xx=x+k*11;let yy=y+k*13;rect(a,xx,yy,6,2,light);rect(a,xx-2,yy+2,2,5,light);}},
  _=>{cloud(a,x,y,blend(bottom,W,20),blend(bottom,far,11));}
  }}
- for i in 0..6{let q=mix(seed.rotate_left(13)^((i as u32+1)*973));let y=(i*94+cam/3).rem_euclid(564)-45;let x=if i%2==0{(q%90)as i32}else{355+(q%80)as i32};
+ for i in 0..6{let q=mix(seed.rotate_left(13)^((i as u32+1)*973));let y=(i*94+cam/3).rem_euclid(564)-45;let x=((if i%2==0{(q%90)as i32}else{355+(q%80)as i32})-cx/3+60).rem_euclid(586)-60;
  match s.map{
  0|8=>{rect(a,x-5,y,12,118,far);rect(a,x+4,y+12,3,100,blend(far,dark,14));disc(a,x,y,33,far);disc(a,x-20,y+12,22,far);disc(a,x+20,y+12,22,far);rect(a,x-17,y-7,24,5,blend(far,light,12));},
  1|2|3|7=>{for k in 0..6{let w=90-k*12;rect(a,x-w/2,y+60-k*10,w as u16,11,far);if k==4||k==5{rect(a,x-w/2,y+60-k*10,w as u16,4,blend(far,light,18));}}if s.map==1{rect(a,x+30,y+44,9,45,dark);rect(a,x+19,y+55,12,7,dark);}},
@@ -225,7 +236,7 @@ fn backdrop(a:&Api,s:&Save,cam:i32,seed:u32){
  // The near layer uses continuous world rows, not a repeated screen-sized picture.
  let base=(cam+466).div_euclid(28);
  for j in 0..19{let row=base-j;let y=466+cam-row*28-28;let q=mix(seed^row as u32);
- let wave=((row+(seed%17)as i32).rem_euclid(22)-11).abs();let center=233+(wave-5)*10;let half=65+(mix(seed^row.div_euclid(4)as u32)%30)as i32;
+ let wave=((row+(seed%17)as i32).rem_euclid(22)-11).abs();let center=g.path_center(((row*28-136).max(0))/SPACING)+(wave-5)*10-cx;let half=65+(mix(seed^row.div_euclid(4)as u32)%30)as i32;
  rect(a,center-half,y,(half*2)as u16,28,dark);
  let shade=blend(dark,light,11);
  for k in 0..2{let x=center-half+9+(q.rotate_left(k*11)%((half*2-19)as u32))as i32;let yy=y+5+k as i32*12;
@@ -250,29 +261,29 @@ fn backdrop(a:&Api,s:&Save,cam:i32,seed:u32){
 }
 const NUM:[u16;10]=[0b111101101101111,0b010110010010111,0b111001111100111,0b111001111001111,0b101101111001001,0b111100111001111,0b111100111101111,0b111001001001001,0b111101111101111,0b111101111001111];
 fn big_score(a:&Api,score:u32){let mut n=score;let mut d=[0usize;8];let mut len=0;loop{d[len]=(n%10)as usize;len+=1;n/=10;if n==0||len==8{break}}let x=233-len as i32*13;for i in 0..len{let bits=NUM[d[len-1-i]];for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,x+i as i32*26+xx*7-2,31+yy*7-2,11,11,0x1082);}}}for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,x+i as i32*26+xx*7,31+yy*7,7,7,W);}}}}}
-fn pole_draw(a:&Api,g:&Run,p:&Pole,i:i32){if g.gone(i){return}let y=330-(p.hi-g.cam);let h=(p.hi-p.lo)as u16;if y>466||y+(h as i32)<0{return}
+fn pole_draw(a:&Api,g:&Run,p:&Pole,i:i32){if g.gone(i){return}let px=p.x-g.cam_x;if px< -100||px>566{return}let y=330-(p.hi-g.cam);let h=(p.hi-p.lo)as u16;if y>466||y+(h as i32)<0{return}
  let c=match p.kind{SPRING=>0x995f,CRUMBLE=>0x9c92,ELECTRIC=>0x06fc,MOVING=>0x7db9,SAW=>0x9d75,ROTATING=>0xa554,BALL=>0x8c71,BELT=>0x5350,_=>[0xe185,0xdb46,0x9e7f,0xa245,0x7b7d,0x3d18,0xc34a,0x8c4e,0xc52f,0x725b,0xd9db][g.map]};
  let bright=blend(c,W,12);let dark=blend(c,0x18a3,18);
- rect(a,p.x-9,y,18,h,0x3183);rect(a,p.x-6,y+3,12,h-6,c);rect(a,p.x-6,y+4,3,h-8,bright);rect(a,p.x-9,y,18,4,bright);rect(a,p.x-9,y+h as i32-4,18,4,dark);rect(a,p.x+4,y+4,2,h-8,dark);
- for k in 0..h/13{let yy=y+5+k as i32*13;rect(a,p.x-6,yy,12,2,dark);
- if p.kind==NORMAL{let bx=p.x+if k%2==0{-1}else{3};rect(a,bx,yy+2,2,9,dark);rect(a,p.x-6,yy+2,8,3,bright);rect(a,p.x-5,yy+6,5,3,blend(c,dark,7));if g.map==0||g.map==8{rect(a,p.x-7,yy+1,7,3,0x45c5);}else if g.map==2{rect(a,p.x-6,yy+2,10,2,W);}else if g.map==9{rect(a,p.x-5,yy+2,10,2,0x07ff);}}
- if p.kind==BELT{let f=((g.t/2+k as u32)%3)as i32;rect(a,p.x-4,yy+3+f,8,2,bright);rect(a,p.x-2,yy+1+f,4,2,W);}
-if p.kind==SPRING{rect(a,p.x-4,yy-6,8,3,W);rect(a,p.x-2,yy-9,4,3,W)}if p.kind==CRUMBLE{rect(a,p.x-3,yy-12,2,12,dark);rect(a,p.x+2,yy,2,9,dark);}}
- if p.kind==SPIKES{for j in 0..3{for k in 0..6{let w=12-k*2;rect(a,p.x+9,y+4+j*13+k*2,w as u16,2,0xe71c);rect(a,p.x-9-w,y+4+j*13+k*2,w as u16,2,0xe71c);}}}
+ rect(a,px-9,y,18,h,0x3183);rect(a,px-6,y+3,12,h-6,c);rect(a,px-6,y+4,3,h-8,bright);rect(a,px-9,y,18,4,bright);rect(a,px-9,y+h as i32-4,18,4,dark);rect(a,px+4,y+4,2,h-8,dark);
+ for k in 0..h/13{let yy=y+5+k as i32*13;rect(a,px-6,yy,12,2,dark);
+ if p.kind==NORMAL{let bx=px+if k%2==0{-1}else{3};rect(a,bx,yy+2,2,9,dark);rect(a,px-6,yy+2,8,3,bright);rect(a,px-5,yy+6,5,3,blend(c,dark,7));if g.map==0||g.map==8{rect(a,px-7,yy+1,7,3,0x45c5);}else if g.map==2{rect(a,px-6,yy+2,10,2,W);}else if g.map==9{rect(a,px-5,yy+2,10,2,0x07ff);}}
+ if p.kind==BELT{let f=((g.t/2+k as u32)%3)as i32;rect(a,px-4,yy+3+f,8,2,bright);rect(a,px-2,yy+1+f,4,2,W);}
+if p.kind==SPRING{rect(a,px-4,yy-6,8,3,W);rect(a,px-2,yy-9,4,3,W)}if p.kind==CRUMBLE{rect(a,px-3,yy-12,2,12,dark);rect(a,px+2,yy,2,9,dark);}}
+ if p.kind==SPIKES{for j in 0..3{for k in 0..6{let w=12-k*2;rect(a,px+9,y+4+j*13+k*2,w as u16,2,0xe71c);rect(a,px-9-w,y+4+j*13+k*2,w as u16,2,0xe71c);}}}
  if p.kind==ROTATING{
- let side=g.rot_side(i);let edge=p.x+side*9;
+ let side=g.rot_side(i);let edge=px+side*9;
  for k in 0..h/17{let yy=y+5+k as i32*17;for j in 0..5{let w=12-2*j;let x=if side>0{edge}else{edge-w};rect(a,x,yy+j*2,w as u16,2,0xdedb);}}
- for k in 0..h/28{let yy=y+8+k as i32*28;disc(a,p.x,yy,4,0x3186);rect(a,p.x-2,yy-2,4,4,W);}
+ for k in 0..h/28{let yy=y+8+k as i32*28;disc(a,px,yy,4,0x3186);rect(a,px-2,yy-2,4,4,W);}
  }
- if p.kind==BALL{let(bx,bh)=g.ball(p,i);let by=330-(bh-g.cam);let ay=y+h as i32/2;for k in 0..12{let xx=p.x+(bx-p.x)*k/12;let yy=ay+(by-ay)*k/12;rect(a,xx-2,yy-2,4,4,0x8410);}
+ if p.kind==BALL{let(bx,bh)=g.ball(p,i);let bx=bx-g.cam_x;let by=330-(bh-g.cam);let ay=y+h as i32/2;for k in 0..12{let xx=px+(bx-px)*k/12;let yy=ay+(by-ay)*k/12;rect(a,xx-2,yy-2,4,4,0x8410);}
  disc(a,bx,by,13,0x2104);disc(a,bx,by,10,0x632c);disc(a,bx-3,by-4,5,0x9cf3);rect(a,bx-4,by-7,6,3,0xd6ba);rect(a,bx+2,by+4,5,4,0x3186);
  let dx=[0,9,13,9,0,-9,-13,-9];let dy=[-13,-9,0,9,13,9,0,-9];
  for k in 0..8{let j=(k+(g.t/4)as usize)%8;let xx=bx+dx[j];let yy=by+dy[j];rect(a,xx-3,yy-3,6,6,0xc638);rect(a,xx+dx[j]/3-1,yy+dy[j]/3-1,3,3,W);}
  }
- if p.kind==ELECTRIC&&g.electric_warn(i){rect(a,p.x-6,y+4,12,7,0xffe0);rect(a,p.x-6,y+h as i32-11,12,7,0xffe0);}
- if p.kind==ELECTRIC&&g.live_electric(i){for j in 0..h/10{let yy=y+j as i32*10;let n=((g.t+j as u32*3)%3)as i32;rect(a,p.x-15+n*2,yy,5,6,0xffe0);rect(a,p.x+11-n*2,yy+2,5,6,W);}}
- if p.kind==SAW{let(x,h)=g.saw(p,i);let yy=330-(h-g.cam);disc(a,x,yy,13,0xd69a);disc(a,x,yy,6,0x3186);for j in 0..8{let dx=[0,10,14,10,0,-10,-14,-10][(j+(g.t/3)as usize)%8];let dy=[-14,-10,0,10,14,10,0,-10][(j+(g.t/3)as usize)%8];rect(a,x+dx-3,yy+dy-3,6,6,W);}}
- if i>0&&g.checkpoint==i{let c=GOLD;rect(a,p.x-3,y-20,3,20,W);rect(a,p.x,y-20,17,11,c);rect(a,p.x+13,y-16,7,4,c);}
+ if p.kind==ELECTRIC&&g.electric_warn(i){rect(a,px-6,y+4,12,7,0xffe0);rect(a,px-6,y+h as i32-11,12,7,0xffe0);}
+ if p.kind==ELECTRIC&&g.live_electric(i){for j in 0..h/10{let yy=y+j as i32*10;let n=((g.t+j as u32*3)%3)as i32;rect(a,px-15+n*2,yy,5,6,0xffe0);rect(a,px+11-n*2,yy+2,5,6,W);}}
+ if p.kind==SAW{let(x,h)=g.saw(p,i);let x=x-g.cam_x;let yy=330-(h-g.cam);disc(a,x,yy,13,0xd69a);disc(a,x,yy,6,0x3186);for j in 0..8{let dx=[0,10,14,10,0,-10,-14,-10][(j+(g.t/3)as usize)%8];let dy=[-14,-10,0,10,14,10,0,-10][(j+(g.t/3)as usize)%8];rect(a,x+dx-3,yy+dy-3,6,6,W);}}
+ if i>0&&g.checkpoint==i{let c=GOLD;rect(a,px-3,y-20,3,20,W);rect(a,px,y-20,17,11,c);rect(a,px+13,y-16,7,4,c);}
 }
 fn sprite_index(base:usize,i:usize)->u8{let bit=i*5;let p=base+64+bit/8;let sh=bit%8;let v=SKIN_PIXELS[p]as u16|if sh>3{(SKIN_PIXELS[p+1]as u16)<<8}else{0};((v>>sh)&31)as u8}
 fn sprite_color(base:usize,index:u8)->u16{let i=base+index as usize*2;u16::from_le_bytes([SKIN_PIXELS[i],SKIN_PIXELS[i+1]])}
@@ -293,13 +304,13 @@ fn actor(a:&Api,x:i32,y:i32,s:usize,d:i32,t:u32,spin:i32,wall:i32){
  rect(a,x+xx,y+yy,2,2,sprite_color(base,v));}}
  }
 }
-fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g.cam,g.seed);
+fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g);
  let lo=(g.cam-210).max(0)/SPACING;let hi=(g.cam+390)/SPACING+1;
- for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>=9&&i%9==0&&i>g.pickup{let y=330-(i*SPACING+76-g.cam);rect(a,223,y-12,20,22,0x18c7);rect(a,226,y-9,14,15,0x07ff);rect(a,230,y-5,6,7,W);rect(a,230,y+6,6,4,0x07ff);}if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
- if s.flags&1!=0&&g.wall==0{for j in 1..4{let xx=g.x-g.vx*j/170;let yy=330-(g.h-g.cam)+g.vy*j/170;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
- if g.safe==0||g.t%4<2{actor(a,g.x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
- if g.shield{let y=330-(g.h-g.cam);for j in 0..8{let dx=[0,20,28,20,0,-20,-28,-20][j];let dy=[-28,-20,0,20,28,20,0,-20][j];rect(a,g.x+dx-2,y+dy-2,5,5,0x07ff);}}
- if s.flags&1!=0&&g.jump_fx>0{let y=330-(g.h-g.cam);let dir=if g.vx>=0{1}else{-1};for j in 0..3{rect(a,g.x-dir*(24+j*8),y+5+j*4,5,4,0xffdf);}}
+ for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>=9&&i%9==0&&i>g.pickup{let y=330-(i*SPACING+76-g.cam);let x=g.path_center(i)-g.cam_x;rect(a,x-10,y-12,20,22,0x18c7);rect(a,x-7,y-9,14,15,0x07ff);rect(a,x-3,y-5,6,7,W);rect(a,x-3,y+6,6,4,0x07ff);}if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i)-g.cam_x;let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
+ if s.flags&1!=0&&g.wall==0{for j in 1..4{let xx=g.x-g.cam_x-g.vx*j/170;let yy=330-(g.h-g.cam)+g.vy*j/170;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
+ if g.safe==0||g.t%4<2{actor(a,g.x-g.cam_x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
+ if g.shield{let y=330-(g.h-g.cam);for j in 0..8{let dx=[0,20,28,20,0,-20,-28,-20][j];let dy=[-28,-20,0,20,28,20,0,-20][j];rect(a,g.x-g.cam_x+dx-2,y+dy-2,5,5,0x07ff);}}
+ if s.flags&1!=0&&g.jump_fx>0{let y=330-(g.h-g.cam);let dir=if g.vx>=0{1}else{-1};for j in 0..3{rect(a,g.x-g.cam_x-dir*(24+j*8),y+5+j*4,5,4,0xffdf);}}
  if g.checkpoint>0{let yy=330-(g.checkpoint_h-g.cam);if yy>118&&yy<390{for x in (60..406).step_by(12){rect(a,x,yy,6,2,GOLD);}let mut l=Line::new();let _=write!(l,"{}",g.checkpoint_score/10*10);pixtext(a,104,yy-17,l.s(),2,GOLD);}}
  big_score(a,g.score());if g.score_flash>0{rect(a,210,72,46,3,GOLD);}
  // Coins are part of the same composed frame, including the glyphs.
