@@ -53,11 +53,11 @@ jobs:
           export WP2_ICON="$PWD/target/wall-jump.wp2icon"
           (cd sdk && cargo build --release -p wall-jump)
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/wall-jump target/wall-jump.bin
-          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 9 --output target/wall-jump.wp2app
+          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 10 --output target/wall-jump.wp2app
           uv run --locked wp2apps info target/wall-jump.wp2app
           test -s target/wall-jump.wp2app
       - uses: actions/upload-artifact@v4
         with:
-          name: Wall-Jump-CMF-v9
+          name: Wall-Jump-CMF-v10
           path: sdk-build/target/wall-jump.wp2app
           if-no-files-found: error
