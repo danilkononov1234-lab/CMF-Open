@@ -1,0 +1,66 @@
+name: Wall Jump - CMF watch
+on:
+  push:
+    branches: [wall-kickers-watch]
+    paths:
+      - 'wall-kickers/**'
+      - '.github/workflows/wall-kickers.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install SDK dependencies
+        run: |
+          python -m pip install uv
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add thumbv7em-none-eabi
+          rustup component add llvm-tools
+          echo "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned FMC SDK
+        run: |
+          git clone https://github.com/fmctools/cmf-watch-sdk.git sdk-build
+          git -C sdk-build checkout b1128d651c0b881652e9b9a7ad69b133ee443b10
+          mkdir -p sdk-build/sdk/examples/wall-jump/src
+          cp wall-kickers/src/main.rs sdk-build/sdk/examples/wall-jump/src/main.rs
+          sed 's/vibration-lab/wall-jump/g' sdk-build/sdk/examples/vibration-lab/Cargo.toml > sdk-build/sdk/examples/wall-jump/Cargo.toml
+          sed -i 's/members = \[/members = ["examples\/wall-jump", /' sdk-build/sdk/Cargo.toml
+      - name: Build icon and application
+        working-directory: sdk-build
+        run: |
+          mkdir -p target
+          python - <<'PY'
+          import struct,zlib
+          w=h=96
+          def pixel(x,y):
+              if (x-48)**2+(y-48)**2>46**2:return (0,0,0,0)
+              c=(21,45,62,255)
+              if 15<=x<25 or 71<=x<81:c=(94,181,143,255)
+              if 29<=x<66 and 36<=y<67:c=(255,174,70,255)
+              if (29<=x<39 or 56<=x<66) and 26<=y<40:c=(255,174,70,255)
+              if (38<=x<44 or 52<=x<58) and 43<=y<49:c=(22,30,35,255)
+              if 41<=x<55 and 56<=y<61:c=(255,238,188,255)
+              return c
+          def chunk(t,b):return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff)
+          raw=b''.join(b'\x00'+b''.join(bytes(pixel(x,y)) for x in range(w)) for y in range(h))
+          open('target/icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))
+          PY
+          uv run --locked python -m wp2apps.icon target/icon.png target/wall-jump.wp2icon
+          export WP2_ICON="$PWD/target/wall-jump.wp2icon"
+          (cd sdk && cargo build --release -p wall-jump)
+          llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents sdk/target/thumbv7em-none-eabi/release/wall-jump target/wall-jump.bin
+          uv run --locked wp2apps pack target/wall-jump.bin --elf sdk/target/thumbv7em-none-eabi/release/wall-jump --name wall-jump --version 1 --output target/wall-jump.wp2app
+          uv run --locked wp2apps info target/wall-jump.wp2app
+          test -s target/wall-jump.wp2app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wall-Jump-CMF
+          path: sdk-build/target/wall-jump.wp2app
+          if-no-files-found: error
