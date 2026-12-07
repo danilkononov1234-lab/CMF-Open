@@ -1,7 +1,7 @@
-name: Build Telegram Watch APK
+name: Build Telegram CMF v2 APK
 on:
   push:
-    branches: [telegram-watch]
+    branches: [telegram-tdlib-cmf-v2]
     paths:
       - 'telegram/android/**'
       - '.github/workflows/telegram-build.yml'
@@ -42,8 +42,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle --no-daemon -p telegram/android assembleDebug
+      - name: Build Android APK
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: gradle --no-daemon -p telegram/android assembleDebug
+      - name: Verify APK
+        run: |
+          APK=telegram/android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/.*td.*\.so'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" Telegram-CMF-v2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Telegram-Watch-APK
-          path: telegram/android/app/build/outputs/apk/debug/app-debug.apk
+          name: Telegram-CMF-v2-APK
+          path: Telegram-CMF-v2.apk
+          if-no-files-found: error
