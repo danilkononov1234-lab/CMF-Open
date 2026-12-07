@@ -24,8 +24,8 @@ impl Write for Line{fn write_str(&mut self,s:&str)->core::fmt::Result{if self.n+
 fn txt(a:&Api,y:i16,s:&str,c:u16){a.text(233-8*s.chars().count() as i16,y,s,c)}
 fn number(a:&Api,y:i16,s:&str,n:u32){let mut b=Line::new();let _=write!(b,"{} {}",s,n);txt(a,y,b.s(),W)}
 // Compose gameplay off-screen using an indexed RGB565 surface. No heap, no large stack buffers.
-const RW:usize=192;
-const RH:usize=192;
+const RW:usize=176;
+const RH:usize=176;
 const OUT_W:usize=466;
 const BAND:usize=6;
 static mut FRAME:[u8;RW*RH]=[0;RW*RH];
