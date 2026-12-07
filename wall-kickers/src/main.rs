@@ -67,7 +67,7 @@ fn present_frame(a:&Api){
  for sy in first..=last{let src=f.add(sy*RW);for x in 0..RW{hash=(hash^(*palette.add(*src.add(x)as usize)as u32)).wrapping_mul(16777619);}}
  let hp=core::ptr::addr_of_mut!(HASHES).cast::<u32>().add(y/BAND);
  // HUD is drawn outside the surface, so refresh these bands regardless.
- if VALID&&y>=126&&y+count<=378&&*hp==hash{y+=count;continue}
+ if VALID&&(y+count<=102||(y>=126&&y+count<=378))&&*hp==hash{y+=count;continue}
  *hp=hash;
  for row in 0..count{
  let sy=(y+row)*RH/466;
@@ -115,7 +115,7 @@ impl Run{
  let lo=if i==0{-65+(q%23)as i32}else{i*SPACING-78+(q%43)as i32};
  let hi=if i==0{106+((q>>16)%34)as i32}else{lo+176+((q>>16)%62)as i32};
  // Introduce each hazard at a readable pace; keep checkpoint walls safe.
- let kind=if i==0||i%6==0||i%6==1{NORMAL}else if i<4{match (q>>4)%5{0=>SPRING,1=>MOVING,_=>NORMAL}}else{match (q>>4)%if i<12{19}else{15}{0|1=>SPIKES,2=>ELECTRIC,3=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
+ let kind=if i<3||i%6<=1{NORMAL}else if i<7{if q%5==0{SPRING}else{NORMAL}}else if i%3!=(self.seed%3)as i32{NORMAL}else{match (q>>4)%14{0=>SPIKES,1=>ELECTRIC,2|3=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
  let x=x+if kind==MOVING{let p=(self.t as i32+i*13).rem_euclid(72);(if p<36{p}else{72-p})-18}else{0};
  Pole{x,lo,hi,kind}
  }
@@ -187,16 +187,40 @@ fn palette(map:usize)->(u16,u16,u16,u16,u16){match map{
 7=>(0x10a9,0x6a36,0x4a91,0x29aa,0x6bb1),
 8=>(0xfbd7,0xff3b,0xdb16,0xb2af,0xf536),
 _=>(0x100c,0x4018,0x631b,0x2810,0x6a1f)}}
-fn backdrop(a:&Api,s:&Save,cam:i32,seed:u32){let(top,bottom,far,dark,light)=palette(s.map);for i in 0..16{rect(a,0,i*30,466,30,blend(top,bottom,(i*2)as u32));}
- for i in 0..4{let q=mix((i as u32*691+123)^seed);let x=(q%430)as i32;let y=(i*136+cam/5).rem_euclid(560)-45;if s.map==4||s.map==9{rect(a,x,y,4,4,W);rect(a,x+31,y+35,3,3,far)}else{cloud(a,x,y,if s.map==3{0x9a69}else{0xf7ff},if s.map==3{dark}else{0xb71e});}}
- for i in 0..4{let y=(i*150+cam/3).rem_euclid(600)-65;let q=mix((900+i as u32*973)^seed.rotate_left(13));let x=if i%2==0{(q%72)as i32}else{350+(q%70)as i32};
- match s.map{0|8=>{disc(a,x,y,50,far);disc(a,x+25,y-19,28,far);rect(a,x-5,y,11,72,far);},4|5|9=>{disc(a,x,y,24,far);disc(a,x-9,y-7,10,blend(far,bottom,12));},_=>{for j in 0..6{rect(a,x+j*8-36,y+j*12,90-(j*12)as u16,14,far)}}}}
- // Meandering foreground silhouette made of textured tile strips, separate from the playable poles.
- for j in 0..16{let y=j*32;let row=(cam+466-y).div_euclid(32);let wave=((row+(seed%17)as i32).rem_euclid(18)-9).abs();let center=233+(wave-4)*15;let half=67+(mix(row.div_euclid(3)as u32^seed)%32)as i32;
- rect(a,center-half,y,(half*2)as u16,32,dark);let q=mix((row as u32)^seed);for k in 0..3{let xx=center-half+12+((q.rotate_left(k*7)%((half*2-25)as u32))as i32);let yy=y+5+k as i32*9;let cc=blend(dark,light,if k%2==0{12}else{6});rect(a,xx,yy,10,5,cc);rect(a,xx+4,yy-3,5,3,cc);}
- if s.map==0||s.map==8{for k in 0..3{let yy=y+k*11;let q=mix((row as u32).wrapping_mul(23)+k as u32);let r=10+(q%9)as i32;disc(a,center-half,yy,r,dark);disc(a,center+half,yy,r,dark);rect(a,center-half-5,yy-3,5,4,light);rect(a,center+half-5,yy-3,5,4,light);}
- if row%5==0{rect(a,center+10,y+6,7,5,light);rect(a,center+6,y+10,15,5,light);}}
- else{rect(a,center-half,y,6,32,light);rect(a,center+half-6,y,6,32,light);if row%2==0{rect(a,center-half+18,y+6,38,3,light);rect(a,center+10,y+22,43,3,light);}}
+// Parallax scenery is anchored in world space. Each biome has distinct silhouettes.
+fn backdrop(a:&Api,s:&Save,cam:i32,seed:u32){
+ let(top,bottom,far,dark,light)=palette(s.map);
+ for i in 0..12{rect(a,0,i*39,466,39,blend(top,bottom,(i*32/12)as u32));}
+ // Distant sky elements and silhouettes.
+ for i in 0..5{let q=mix(seed^(i as u32*691+123));let x=(q%466)as i32;let y=(i*109+cam/8).rem_euclid(545)-36;
+ match s.map{
+ 4|9=>{rect(a,x,y,4,4,W);rect(a,x+35,y+23,3,3,far);if i==0{disc(a,x,y,25,far);rect(a,x-28,y+4,56,4,light);}},
+ 5=>{for k in 0..3{let xx=x+k*11;let yy=y+k*13;rect(a,xx,yy,6,2,light);rect(a,xx-2,yy+2,2,5,light);}},
+ _=>{cloud(a,x,y,blend(bottom,W,20),blend(bottom,far,11));}
+ }}
+ for i in 0..6{let q=mix(seed.rotate_left(13)^((i as u32+1)*973));let y=(i*94+cam/3).rem_euclid(564)-45;let x=if i%2==0{(q%90)as i32}else{355+(q%80)as i32};
+ match s.map{
+ 0|8=>{rect(a,x-5,y,12,118,far);rect(a,x+4,y+12,3,100,blend(far,dark,14));disc(a,x,y,33,far);disc(a,x-20,y+12,22,far);disc(a,x+20,y+12,22,far);rect(a,x-17,y-7,24,5,blend(far,light,12));},
+ 1|2|3|7=>{for k in 0..6{let w=90-k*12;rect(a,x-w/2,y+60-k*10,w as u16,11,far);if k==4||k==5{rect(a,x-w/2,y+60-k*10,w as u16,4,blend(far,light,18));}}if s.map==1{rect(a,x+30,y+44,9,45,dark);rect(a,x+19,y+55,12,7,dark);}},
+ 6|9=>{let w=38+(q%24)as u16;rect(a,x-20,y,w,124,far);rect(a,x-20,y, w,4,light);for k in 0..4{rect(a,x-12,y+12+k*24,6,8,blend(far,light,20));rect(a,x+6,y+12+k*24,6,8,blend(far,light,10));}},
+ _=>{disc(a,x,y,20,far);rect(a,x-15,y+18,30,6,blend(far,light,10));}
+ }}
+ // The near layer uses continuous world rows, not a repeated screen-sized picture.
+ let base=(cam+466).div_euclid(28);
+ for j in 0..19{let row=base-j;let y=466+cam-row*28-28;let q=mix(seed^row as u32);
+ let wave=((row+(seed%17)as i32).rem_euclid(22)-11).abs();let center=233+(wave-5)*10;let half=65+(mix(seed^row.div_euclid(4)as u32)%30)as i32;
+ rect(a,center-half,y,(half*2)as u16,28,dark);
+ let shade=blend(dark,light,11);
+ for k in 0..2{let x=center-half+9+(q.rotate_left(k*11)%((half*2-19)as u32))as i32;let yy=y+5+k as i32*12;
+ match s.map{
+ 0|8=>{rect(a,x,yy,12,5,shade);rect(a,x+4,yy-4,6,5,shade);rect(a,x+5,yy+2,3,2,light);},
+ 1|2|3|7=>{rect(a,x,yy,14,3,shade);rect(a,x+9,yy+3,3,6,shade);},
+ 4|9=>{rect(a,x,yy,14,2,shade);rect(a,x+10,yy,2,7,light);},
+ 5=>{rect(a,x,yy,3,9,shade);rect(a,x-3,yy,9,3,light);},
+ _=>{rect(a,x,yy,9,5,shade);}
+ }}
+ if s.map==0||s.map==8{for side in [-1,1]{let x=center+side*half;let r=10+(q%7)as i32;disc(a,x,y+12,r,dark);rect(a,x-5,y+8,8,3,shade);if row%7==0{rect(a,x-2,y+2,5,5,if s.map==8{0xfbb8}else{0xfd60});}}}
+ else{rect(a,center-half,y,5,28,shade);rect(a,center+half-5,y,5,28,shade);}
  }
 }
 const NUM:[u16;10]=[0b111101101101111,0b010110010010111,0b111001111100111,0b111001111001111,0b101101111001001,0b111100111001111,0b111100111101111,0b111001001001001,0b111101111101111,0b111101111001111];
@@ -248,8 +272,12 @@ fn draw(a:&Api,s:&Save,g:&Run){begin_frame();backdrop(a,s,g.cam,g.seed);
  for i in lo..=hi{let p=g.pole(i);pole_draw(a,g,&p,i);if i>0&&i>g.last{let yy=330-(i*SPACING+45-g.cam);let x=g.coin(i);let ww=if g.t%16<8{10}else{5};rect(a,x-ww/2-2,yy-9,(ww+4)as u16,18,0x8203);rect(a,x-ww/2,yy-7,ww as u16,14,GOLD);rect(a,x-ww/2+1,yy-5,2,9,0xfffe);}}
  if g.wall==0{for j in 1..4{let xx=g.x-g.vx*j/170;let yy=330-(g.h-g.cam)+g.vy*j/170;rect(a,xx-3,yy-2,(9-j*2)as u16,4,0xffde);}}
  if g.safe==0||g.t%4<2{actor(a,g.x,330-(g.h-g.cam),s.skin,if g.wall!=0{g.wall}else if g.vx>=0{1}else{-1},g.t,g.spin,g.wall);}
- big_score(a,g.score());if g.score_flash>0{rect(a,210,72,46,3,GOLD);}present_frame(a);
- let mut hud=Line::new();let _=write!(hud,"{}",g.coins);a.rect(293,83,12,12,GOLD);a.text(312,81,hud.s(),W);
+ big_score(a,g.score());if g.score_flash>0{rect(a,210,72,46,3,GOLD);}
+ // Coins are part of the same composed frame, including the glyphs.
+ rect(a,282,78,97,26,0x18c7);rect(a,285,81,91,20,0x3186);rect(a,289,84,12,14,GOLD);rect(a,292,86,3,9,W);
+ let mut n=g.coins.min(999999);let mut ds=[0usize;6];let mut len=0;loop{ds[len]=(n%10)as usize;len+=1;n/=10;if n==0||len==6{break}}
+ for i in 0..len{let bits=NUM[ds[len-1-i]];for yy in 0..5{for xx in 0..3{if bits&(1<<(14-yy*3-xx))!=0{rect(a,307+i as i32*11+xx*3,83+yy*3,3,3,W);}}}}
+ present_frame(a);
  if g.score()==0&&g.wall!=0&&g.grip==0{txt(a,393,"Нажми для прыжка",W);}if g.checkpoint>g.continued{txt(a,104,"ЧЕКПОИНТ",0xffe0);}
  a.show();
 }
