@@ -1,10 +1,7 @@
 name: Noomi Gym - CMF Watch
 on:
   push:
-    branches: [noomiclone-watch]
-    paths:
-      - 'noomi-watch/**'
-      - '.github/workflows/noomi-watch.yml'
+    branches: [noomi-v3-build]
   workflow_dispatch:
 permissions:
   contents: read
