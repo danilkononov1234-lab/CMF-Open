@@ -106,7 +106,9 @@ impl Save{
 }
 // Fixed 60 Hz simulation, velocities are Q8 pixels per tick. Hazard clock retains 40 Hz timing.
 fn advance_clock(deadline:u32,phase:&mut u32)->u32{*phase+=2;let dt=if *phase>=3{*phase-=3;17}else{16};deadline.wrapping_add(dt)}
-const SPACING:i32=112;
+const SPACING:i32=96;
+const EDGE_L:i32=48;const EDGE_R:i32=418;
+const GRAVITY:i32=132;
 const WALL_HALF:i32=9;
 const BODY_HALF:i32=15;
 const NORMAL:u32=0; const SPIKES:u32=1; const ELECTRIC:u32=2;
@@ -118,21 +120,23 @@ impl Run{
  fn side(&self,i:i32)->i32{if (i as u32^self.seed)&1==0{1}else{-1}}
  fn pole(&self,i:i32)->Pole{
  let q=mix(self.seed^(i as u32).wrapping_mul(973733)^(self.map as u32).wrapping_mul(7919));
- let gap=[180,190,174,188,168,178,186,174,184,180,176][self.map]+((q>>20)%25)as i32-12;
- let center=233+((q>>9)%29)as i32-14;
+ let gap=[158,164,150,162,148,154,160,150,156,154,152][self.map]+((q>>20)%17)as i32-8;
+ let center=233+((q>>9)%21)as i32-10;
  let x=center-self.side(i)*gap/2;
- let lo=if i==0{-65+(q%23)as i32}else{i*SPACING-45+(q%24)as i32};
- let hi=if i==0{106+((q>>16)%34)as i32}else{lo+if q%4==0{158+((q>>16)%46)as i32}else{110+((q>>16)%44)as i32}};
+ let lo=if i==0{-65+(q%23)as i32}else{i*SPACING-65+(q%17)as i32};
+ let hi=if i==0{115+((q>>16)%18)as i32}else{lo+if q%4==0{175+((q>>16)%30)as i32}else{137+((q>>16)%27)as i32}};
  // Introduce each hazard at a readable pace; keep checkpoint walls safe.
- let kind=if i<3||i%6<=1{NORMAL}else if i<7{if q%5==0{SPRING}else{NORMAL}}else if i%3!=(self.seed%3)as i32{NORMAL}else{match (q>>4)%14{0=>SPIKES,1=>ELECTRIC,2|3=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
+ // Specials are isolated: each has an ordinary landing wall immediately before and after it.
+ let kind=if i<3||i%3!=(self.seed%3)as i32{NORMAL}else if i<7{if q%4==0{SPRING}else{NORMAL}}else{match (q>>4)%16{0=>SPIKES,1=>ELECTRIC,2|3|10=>SPRING,4=>CRUMBLE,5=>MOVING,6=>SAW,7=>ROTATING,8=>BALL,9=>BELT,_=>NORMAL}};
  let x=x+if kind==MOVING{let p=(self.t as i32+i*13).rem_euclid(72);(if p<36{p}else{72-p})-18}else{0};
  Pole{x,lo,hi,kind}
  }
  fn gone(&self,i:i32)->bool{self.broken.contains(&i)}
  fn break_wall(&mut self,i:i32){self.broken[self.break_at]=i;self.break_at=(self.break_at+1)%8;}
- fn launch(&mut self,dir:i32,boost:bool){self.vx=dir*if boost{2350}else{1880};self.vy=if boost{3870}else{3250};self.sfx=if boost{3}else{1};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;self.jump_fx=10;}
- fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.vx=d*1920;self.vy=1570;self.sfx=2;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
- fn release(&mut self){self.hold=false;if self.vy>2820&&self.age<8&&self.spin==0{self.vy=2820}}
+ fn launch(&mut self,dir:i32,boost:bool){self.vx=dir*if boost{2150}else{2050};self.vy=if boost{3000}else{2800};self.sfx=if boost{3}else{1};self.fx=0;self.fy=0;self.wall=0;self.flip=true;self.age=0;self.spin=0;self.slide=0;self.buffer=0;self.jump_fx=10;}
+ fn spring_launch(&mut self,i:i32){let p=self.pole(i);let next=self.pole(i+1);let dir=self.side(i);self.x=p.x+dir*(WALL_HALF+BODY_HALF);self.launch(dir,true);self.h=self.h.clamp(p.lo+8,p.hi-8);let tx=next.x+self.side(i+1)*(WALL_HALF+BODY_HALF);let distance=(tx-self.x).abs();let ticks=((distance*256+2149)/2150).clamp(8,28);let target=self.h.clamp(next.lo+16,next.hi-16);let rise=target-self.h;self.vy=((rise*256+GRAVITY*ticks*(ticks-1)/2)/ticks).clamp(900,3150);self.grip=i;self.safe=self.safe.max(18);}
+ fn jump(&mut self){self.hold=true;if self.wall!=0{self.launch(self.wall,false)}else if self.flip&&self.age>=4{let d=if self.vx>=0{-1}else{1};self.vx=d*1850;self.vy=1150;self.sfx=2;self.fx=0;self.fy=0;self.flip=false;self.age=0;self.spin=1;self.buffer=0;self.jump_fx=10;}else{self.buffer=6;}}
+ fn release(&mut self){self.hold=false;if self.vy>2480&&self.age<6&&self.spin==0{self.vy=2480}}
  fn coin(&self,row:i32)->i32{175+(mix(self.seed^(row as u32).wrapping_mul(137))%117)as i32}
  fn live_electric(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112<40}
  fn electric_warn(&self,i:i32)->bool{(self.t.wrapping_add((i as u32).wrapping_mul(7)))%112>=96}
@@ -159,7 +163,7 @@ impl Run{
  else if p.kind==CRUMBLE&&self.slide>=20{self.break_wall(self.grip);self.wall=0;self.vx=0;self.vy=-683;self.fx=0;self.fy=0;self.flip=true;self.age=0;}
  }else{
  let ox=self.x;let oh=self.h;self.fx+=self.vx;self.fy+=self.vy;self.x+=self.fx/256;self.h+=self.fy/256;self.fx%=256;self.fy%=256;
- self.vy=(self.vy-114).max(-3925);let dx=self.x-ox;
+ self.vy=(self.vy-GRAVITY).max(-3500);let dx=self.x-ox;
  let row=self.h.max(0)/SPACING;
  let mut hit=-1;let mut edge=0;let mut hit_h=0;let mut dist=i32::MAX;
  if dx!=0{let right=dx>0;for i in (row-2).max(0)..=row+3{
@@ -169,7 +173,7 @@ impl Run{
  let cross=oh+(self.h-oh)*delta/dx;
  if cross>=p.lo-4&&cross<=p.hi+4&&delta.abs()<dist{dist=delta.abs();hit=i;edge=ex;hit_h=cross;}
  }}}
- if hit>=0{let p=self.pole(hit);self.x=edge;self.h=hit_h;self.fx=0;self.fy=0;let dir=if self.vx>0{-1}else{1};if self.hurt(&p,hit){self.take_hit();}if !self.dead{if hit>self.last_scored{self.last_scored=hit;self.shown_score=self.shown_score.saturating_add(1);self.score_flash=18;}if p.kind==SPRING{self.launch(dir,true);}else{self.wall=dir;self.grip=hit;self.vx=0;self.vy=0;self.flip=false;self.spin=0;self.slide=0;self.age=0;
+ if hit>=0{let p=self.pole(hit);self.x=edge;self.h=hit_h;self.fx=0;self.fy=0;let dir=if self.vx>0{-1}else{1};if self.hurt(&p,hit){self.take_hit();}if !self.dead{if hit>self.last_scored{self.last_scored=hit;self.shown_score=self.shown_score.saturating_add(1);self.score_flash=18;}if p.kind==SPRING{self.spring_launch(hit);}else{self.wall=dir;self.grip=hit;self.vx=0;self.vy=0;self.flip=false;self.spin=0;self.slide=0;self.age=0;
  self.sfx=4;if self.shown_score/10>self.checkpoint_score/10&&p.kind==NORMAL{self.checkpoint=hit;self.checkpoint_score=self.shown_score;self.checkpoint_h=self.h;self.checkpoint_side=dir;self.sfx=8;}
  if self.buffer>0{self.launch(dir,false);}
  }}}
@@ -179,7 +183,9 @@ impl Run{
  self.peak=self.peak.max(self.h);if self.score_flash>0{self.score_flash-=1;}let target=(self.h-90).max(0);if target>self.cam{self.cam+=(target-self.cam+5)/6}
  if row>0&&row>self.last&&(self.h-row*SPACING-45).abs()<19&&(self.x-self.coin(row)).abs()<20{self.coins=self.coins.saturating_add(1);self.last=row;self.coin_flash=20;self.sfx=5;}
  if row>=9&&row%9==0&&row>self.pickup&&(self.h-row*SPACING-76).abs()<24&&(self.x-233).abs()<24{self.shield=true;self.pickup=row;self.coin_flash=20;self.sfx=6;}
- if self.h<self.cam-178||self.h< -65||self.x<25||self.x>441{self.dead=true}
+ // Screen edges are soft bumpers, never a death condition.
+ if self.x<=EDGE_L||self.x>=EDGE_R{let d=if self.x<=EDGE_L{1}else{-1};self.x=self.x.clamp(EDGE_L,EDGE_R);self.fx=0;self.wall=0;self.vx=d*self.vx.abs().clamp(1450,2050);self.vy=self.vy.max(900);self.flip=true;self.age=0;self.safe=self.safe.max(12);self.sfx=3;}
+ if self.h<self.cam-178||self.h< -65{self.dead=true;self.sfx=7;}
  }
  fn score(&self)->u32{self.shown_score}
 }
