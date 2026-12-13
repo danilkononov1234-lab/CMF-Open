@@ -1,8 +1,8 @@
-name: CMF Wearable 0.9 APK
+name: CMF Wearable 0.10 APK
 on:
   push:
     branches: [cmf-wearable-08-build]
-    paths: ['CMF-Wearable-0.9-Android-source.zip']
+    paths: ['CMF-Wearable-0.10-Android-source.zip']
   workflow_dispatch:
 jobs:
   apk:
@@ -12,8 +12,8 @@ jobs:
       - name: Extract original Android project
         run: |
           mkdir -p /tmp/cmf-wearable
-          echo '25d10ad74256a12679f8912277a265bcd9bf81bda06ae8f818b770b3f9a98853  CMF-Wearable-0.9-Android-source.zip' | sha256sum -c -
-          unzip -q CMF-Wearable-0.9-Android-source.zip -d /tmp/cmf-wearable
+          echo '8273f2106cc22116bdf9ce48062ac5cadb66bf1b14d6cae6aec77effe9f71930  CMF-Wearable-0.10-Android-source.zip' | sha256sum -c -
+          unzip -q CMF-Wearable-0.10-Android-source.zip -d /tmp/cmf-wearable
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -30,9 +30,9 @@ jobs:
       - name: Verify signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose /tmp/cmf-wearable/app/build/outputs/apk/debug/app-debug.apk
-          cp /tmp/cmf-wearable/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/CMF-Wearable-0.9.apk"
+          cp /tmp/cmf-wearable/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/CMF-Wearable-0.10.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: CMF-Wearable-0.9-APK
-          path: ${{ runner.temp }}/CMF-Wearable-0.9.apk
+          name: CMF-Wearable-0.10-APK
+          path: ${{ runner.temp }}/CMF-Wearable-0.10.apk
           if-no-files-found: error
