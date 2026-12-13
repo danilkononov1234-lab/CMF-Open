@@ -1,0 +1,36 @@
+name: CMF Wearable 0.8 APK
+on:
+  push:
+    branches: [cmf-wearable-08-build]
+    paths: ['CMF-Wearable-0.8-Android-source.zip']
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract original Android project
+        run: |
+          mkdir -p /tmp/cmf-wearable
+          unzip -q CMF-Wearable-0.8-Android-source.zip -d /tmp/cmf-wearable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build APK
+        working-directory: /tmp/cmf-wearable
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose /tmp/cmf-wearable/app/build/outputs/apk/debug/app-debug.apk
+          cp /tmp/cmf-wearable/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/CMF-Wearable-0.8.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CMF-Wearable-0.8-APK
+          path: ${{ runner.temp }}/CMF-Wearable-0.8.apk
+          if-no-files-found: error
