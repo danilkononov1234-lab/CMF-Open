@@ -12,13 +12,15 @@ jobs:
       - name: Extract original Android project
         run: |
           mkdir -p /tmp/cmf-wearable
+          echo '44a6a7e93663ae9a917d14885f906754047a342d007dc6a79f6927e772a37059  CMF-Wearable-0.8-Android-source.zip' | sha256sum -c -
           unzip -q CMF-Wearable-0.8-Android-source.zip -d /tmp/cmf-wearable
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Prepare Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
